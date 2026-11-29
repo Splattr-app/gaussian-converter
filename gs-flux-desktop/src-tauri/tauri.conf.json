@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "GS Flux Desktop",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "identifier": "com.splattr.gs-flux-desktop",
   "build": {
     "frontendDist": "../.output/public",
