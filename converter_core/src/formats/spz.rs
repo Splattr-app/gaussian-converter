@@ -1,10 +1,11 @@
-use std::f32::INFINITY;
-
 use crate::{ConversionError, Exporter, GaussianSplat, Importer, Scene};
 use spz_rs::{UnpackedGaussian, load_packed_gaussians_from_spz_buffer};
 
 pub struct SpzImporter;
 pub struct SpzV2Exporter;
+
+// logit(1 - 1e-6), keeps opacity finite for alpha bytes 0 and 255
+const MAX_OPACITY_LOGIT: f32 = 13.8155;
 
 fn unpack_sh_rest(unpacked: &UnpackedGaussian) -> Vec<f32> {
   let mut sh_rest = vec![0.0f32; 45]; // preallocate all 45 slots
@@ -27,14 +28,10 @@ impl Importer for SpzImporter {
     for i in 0..packed_gaussians.num_points {
       let unpacked_gaussian = packed_gaussians.unpack(i);
 
-      // Handle `infinity`
-      let opacity = {
-        if unpacked_gaussian.alpha == INFINITY {
-          1.0
-        } else {
-          0.0
-        }
-      };
+      // `alpha` is already a logit, but is infinite at the extremes
+      let opacity = unpacked_gaussian
+        .alpha
+        .clamp(-MAX_OPACITY_LOGIT, MAX_OPACITY_LOGIT);
 
       let splat = GaussianSplat {
         position: [
@@ -148,13 +145,9 @@ impl Exporter for SpzV2Exporter {
         positions.push(((fixed >> 16) & 0xff) as u8);
       }
 
-      // Alpha (linear 0..1 -> 0..255), avoids sigmoid squashing detail
-      let a = if splat.opacity.is_finite() {
-        splat.opacity.clamp(0.0, 1.0)
-      } else {
-        0.0
-      };
-      alphas.push((a * 255.0).round().clamp(0.0, 255.0) as u8);
+      // Alpha: apply sigmoid to the logit, then 0..1 -> 0..255
+      let a = 1.0 / (1.0 + (-splat.opacity).exp());
+      alphas.push(clamp_u8f(a * 255.0));
 
       // Color DC
       for &c in &splat.spherical_harmonics_dc {
