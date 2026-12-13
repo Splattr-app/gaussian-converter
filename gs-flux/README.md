@@ -5,6 +5,10 @@
 
 `gs-flux` is a command-line utility for converting 3D Gaussian Splatting files between various formats, written in Rust for maximum performance and safety.
 
+Supported formats: PLY (binary, ASCII and compressed), SPZ, SOG (also streamed LOD), KSPLAT, glTF (`.glb` with `KHR_gaussian_splatting`), SPLAT and CSV.
+
+Supported formats: PLY (binary, ASCII and compressed), SPZ, SOG (also streamed LOD), KSPLAT, glTF (`.glb` with `KHR_gaussian_splatting`), SPLAT and CSV.
+
 
 ## Installation
 
@@ -40,11 +44,30 @@ gs-flux scene.ply scene.spz --spz-version 4
 
 #### SOG
 
-`.sog` files (PlayCanvas SOG bundle) can be read and written. `--sog-version 2|3` picks the version to write (default 3), `--sog-effort fast|balanced|quality` trades speed for a better spherical-harmonics palette.
+`.sog` files (PlayCanvas SOG bundle) can be read and written. `--sog-version 2|3` picks the version to write (default 3).
+
+The spherical harmonics (SH) are stored as a palette of shared entries, and that is where speed and quality trade off:
+
+- `--sog-effort fast|balanced|quality` sets how hard the palette is fitted (training sample size and iterations) and how big it may be: one entry per 16, 8 or 4 splats, up to 65,536 entries for SOG v2 and 262,144 for v3. The palette is trained with visibility weights (opacity and size), so splats that show most get the most accurate entries. Works for single files and for streamed SOG.
+- `--sog-palette-ratio N` overrides the palette size with one entry per `N` splats. A smaller palette means a smaller file and faster conversion, at the cost of SH accuracy, which depends on the scene.
+- `--timing` prints where the time went when the conversion finishes (loading, planning, WebP encoding, palette fit and labelling). The stage times are per call and summed, so they can add up to more than the wall time.
 
 ```bash
-gs-flux scene.ply scene.sog --sog-effort fast
+gs-flux scene.ply scene.sog --sog-effort quality
+gs-flux scene.ply scene.sog --sog-palette-ratio 100 --timing
 ```
+
+The images are encoded with libwebp, the reference WebP encoder, which gives much smaller files than a pure-Rust encoder. The browser (WASM) build can't use it and uses a pure-Rust encoder, so `.sog` files from the web app are larger than the ones from the CLI and desktop app.
+
+On one test scene (a 911,149-splat object with SH degree 3), measured as the weighted colour error of the palette against the source PLY (lower is better; it is in 8-bit colour levels), on a 16-core CPU with no GPU:
+
+| | Time | Size | SH error |
+| :--- | :--- | :--- | :--- |
+| `--sog-effort balanced` | 10 s | 16.5 MB | 11.9 |
+| `--sog-effort quality` | 48 s | 19.9 MB | 4.75 |
+| `--sog-effort quality --sog-palette-ratio 3` | 54 s | 20.5 MB | 3.92 |
+
+We have not compared rendered images, and other scenes may behave differently.
 
 #### PLY normals
 
@@ -60,6 +83,15 @@ gs-flux scene.ksplat scene.ply --no-normals
 
 ```bash
 gs-flux scene.ply scene.ksplat --ksplat-level 1
+```
+
+#### glTF (.glb)
+
+`.glb` files with the `KHR_gaussian_splatting` extension can be read and written. SH is kept up to degree 3 (higher bands are dropped on write). glTF is Y-up and most splat files are Y-down, so the splats are rotated 180° about X when converting to or from glTF; the rotation is exact and a round trip gives the same splats back. Node transforms with a rotation or a non-uniform scale are not read, and `.gltf` files with separate buffers are not supported.
+
+```bash
+gs-flux scene.ply scene.glb
+gs-flux scene.glb scene.spz --spz-version 3
 ```
 
 #### Streamed SOG (LOD)
@@ -120,7 +152,7 @@ If you want to build `gs-flux` from the source code:
     git clone https://github.com/Splattr-app/gaussian-converter
     cd gs-flux
     ```
-2.  Build the release binary:
+2.  Make sure a C compiler is installed (the SOG writer builds libwebp on desktop and CLI builds), then build the release binary:
     ```bash
     cargo build --release
     ```

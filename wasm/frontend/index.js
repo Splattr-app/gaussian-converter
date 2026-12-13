@@ -111,6 +111,7 @@ worker.onmessage = (e) => {
       "ksplat_0": "ksplat",
       "ksplat_1": "ksplat",
       "ksplat_2": "ksplat",
+      "glb": "glb",
       "csv": "csv"
     }
 

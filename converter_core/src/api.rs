@@ -11,6 +11,7 @@
 //! ```
 
 use crate::formats::csv::{CsvExporter, CsvImporter};
+use crate::formats::glb::{GlbExporter, GlbImporter};
 use crate::formats::ksplat::{Ksplat0Exporter, Ksplat1Exporter, Ksplat2Exporter, KsplatImporter};
 use crate::formats::ply::{
   PlyASCIIExporter, PlyBinaryExporter, PlyCompressedExporter, PlyImporter,
@@ -52,6 +53,10 @@ pub enum Format {
   Ksplat1,
   /// KSPLAT compression level 2: level 1 with 8-bit SH.
   Ksplat2,
+  /// Binary glTF (`.glb`) with the `KHR_gaussian_splatting` extension. The splats are rotated
+  /// 180 degrees about X between the 3DGS frame (Y down) and glTF (Y up); SH is kept up to
+  /// degree 3.
+  Glb,
 }
 
 impl Format {
@@ -64,6 +69,7 @@ impl Format {
       "spz" => Self::Spz,
       "sog" => Self::Sog,
       "ksplat" => Self::Ksplat,
+      "glb" => Self::Glb,
       _ => return None,
     })
   }
@@ -73,7 +79,7 @@ impl FromStr for Format {
   type Err = ConversionError;
   /// Accepts `ply`, `binary_ply`, `ascii_ply`, `compressed_ply`, `splat`, `csv`, `spz` (import
   /// only), `spz_v2`, `spz_v3`, `spz_v4`, `sog`, `sog_v2`, `sog_v3`, `ksplat` (or `ksplat_0`),
-  /// `ksplat_1`, `ksplat_2`.
+  /// `ksplat_1`, `ksplat_2`, `glb`.
   fn from_str(s: &str) -> Result<Self, Self::Err> {
     Ok(match s.to_ascii_lowercase().as_str() {
       "ply" | "binary_ply" => Self::Ply,
@@ -88,6 +94,7 @@ impl FromStr for Format {
       "ksplat" | "ksplat_0" => Self::Ksplat,
       "ksplat_1" => Self::Ksplat1,
       "ksplat_2" => Self::Ksplat2,
+      "glb" => Self::Glb,
       "spz_v2" => Self::SpzV2,
       "spz_v3" => Self::SpzV3,
       "spz_v4" => Self::SpzV4,
@@ -146,6 +153,7 @@ pub fn import<R: std::io::Read>(
     Format::Spz | Format::SpzV2 | Format::SpzV3 | Format::SpzV4 => {
       SpzImporter::import_splats(reader, scratch)?
     }
+    Format::Glb => GlbImporter::import_splats(reader, scratch)?,
   };
   Ok(SplatScene { store })
 }
@@ -200,6 +208,7 @@ pub fn export_with<W: std::io::Write>(
     Format::Ksplat => Ksplat0Exporter::export_splats(s, writer),
     Format::Ksplat1 => Ksplat1Exporter::export_splats(s, writer),
     Format::Ksplat2 => Ksplat2Exporter::export_splats(s, writer),
+    Format::Glb => GlbExporter::export_splats(s, writer),
   }
 }
 

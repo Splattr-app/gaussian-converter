@@ -509,6 +509,7 @@ fn output_extension(target_format: &str) -> &'static str {
     "spz" | "spz_v2" | "spz_v3" | "spz_v4" => "spz",
     "sog" | "sog_v2" | "sog_v3" => "sog",
     "ksplat" | "ksplat_0" | "ksplat_1" | "ksplat_2" => "ksplat",
+    "glb" => "glb",
     "splat" => "splat",
     "csv" => "csv",
     _ => "ply",

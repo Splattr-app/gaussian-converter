@@ -1,6 +1,6 @@
 [package]
 name = "gs-flux-desktop"
-version = "1.0.0"
+version = "1.1.0"
 description = "GUI for converting gaussian splatting files to and from other formats"
 authors = ["leo", "splattr"]
 license = ""

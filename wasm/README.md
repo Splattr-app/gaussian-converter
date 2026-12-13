@@ -1,5 +1,5 @@
 # Web version of [Splattr](https://splattr.app)'s Gaussian converter
-This is a high-performance, open-source converter for Gaussian Splatting files (.splat, .ply, .spz, .sog, .ksplat), written in Rust and running entirely in the browser via WebAssembly.
+This is a high-performance, open-source converter for Gaussian Splatting files (.splat, .ply, .spz, .sog, .ksplat, .glb), written in Rust and running entirely in the browser via WebAssembly.
 
 ## How to run
 First of all, make sure that your current working directory is set to `wasm`

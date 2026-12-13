@@ -78,15 +78,15 @@ pub mod timing {
 
 impl Effort {
   /// Palette entries for a set of `n` splats: one per `ratio` splats, or by default one per 16, 8
-  /// or 4 depending on the effort; at most 65,536. A palette
+  /// or 4 depending on the effort; at most `max` (65,536 for SOG v2, 262,144 for v3). A palette
   /// as big as the scene would cost far more to fit than it saves in quality.
-  pub(crate) fn palette_size(self, n: usize, ratio: Option<usize>) -> usize {
+  pub(crate) fn palette_size(self, n: usize, ratio: Option<usize>, max: usize) -> usize {
     let per = ratio.filter(|r| *r > 0).unwrap_or(match self {
       Effort::Fast => 16,
       Effort::Balanced => 8,
       Effort::Quality => 4,
     });
-    (n / per).clamp(1, 65536)
+    (n / per).clamp(1, max)
   }
 
   /// (training sample size, coarse iterations, fine iterations)

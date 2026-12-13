@@ -11,6 +11,7 @@ export const supportedFormats = {
   ksplat_0: "KSPLAT (compression 0)",
   ksplat_1: "KSPLAT (compression 1)",
   ksplat_2: "KSPLAT (compression 2)",
+  glb: "glTF (.glb)",
   splat: "SPLAT",
   csv: "CSV",
 };
@@ -55,6 +56,7 @@ export const formatGroups: {
 ];
 
 export const fileExtension: Record<FormatKey, string> = {
+  glb: "glb",
   splat: "splat",
   ascii_ply: "ply",
   compressed_ply: "compressed.ply",
@@ -70,7 +72,7 @@ export const fileExtension: Record<FormatKey, string> = {
   csv: "csv",
 };
 
-export const inputExtensions = ["ply", "spz", "sog", "ksplat", "splat", "csv"];
+export const inputExtensions = ["ply", "spz", "sog", "ksplat", "glb", "splat", "csv"];
 
 export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

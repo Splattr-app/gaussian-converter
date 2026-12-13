@@ -27,6 +27,7 @@ defineProps<{ disabled?: boolean }>();
       </DropdownMenuSub>
       <DropdownMenuSeparator />
       <DropdownMenuRadioGroup v-model="model">
+        <DropdownMenuRadioItem value="glb">glTF (.glb)</DropdownMenuRadioItem>
         <DropdownMenuRadioItem value="splat">SPLAT</DropdownMenuRadioItem>
         <DropdownMenuRadioItem value="csv">CSV</DropdownMenuRadioItem>
       </DropdownMenuRadioGroup>

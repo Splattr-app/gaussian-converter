@@ -182,14 +182,35 @@ fn nearest_of(v: &[f32], centroids: &[f32], d: usize) -> usize {
   best
 }
 
-/// Lloyd's k-means on `points` (rows of `d` floats). Returns `k * d` centroid floats.
-fn kmeans(points: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
+/// Lloyd's k-means on `points` (rows of `d` floats), each point counting `weights[i]` (an empty
+/// slice means all 1). Returns `k * d` centroid floats.
+fn kmeans(points: &[f32], weights: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
   let n = points.len() / d;
   let k = k.min(n).max(1);
-  // evenly spaced points as the starting centroids
+  let w = |i: usize| -> f64 {
+    if weights.is_empty() {
+      1.0
+    } else {
+      weights[i] as f64
+    }
+  };
+  // Starting centroids: points spaced evenly through the cumulative weight, so heavy points are
+  // more likely to be picked (all points when the weights are equal).
+  let total: f64 = (0..n).map(w).sum();
   let mut cent = Vec::with_capacity(k * d);
-  for i in 0..k {
-    let p = i * n / k;
+  if total > 0.0 {
+    let (mut acc, mut next, mut i) = (0.0f64, 0usize, 0usize);
+    while next < k && i < n {
+      acc += w(i);
+      while next < k && acc >= (next as f64 + 0.5) * total / k as f64 {
+        cent.extend_from_slice(&points[i * d..(i + 1) * d]);
+        next += 1;
+      }
+      i += 1;
+    }
+  }
+  while cent.len() < k * d {
+    let p = (cent.len() / d) * n / k;
     cent.extend_from_slice(&points[p * d..(p + 1) * d]);
   }
   let mut label = vec![0u32; n];
@@ -201,20 +222,21 @@ fn kmeans(points: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
       }
     });
     let mut sum = vec![0.0f64; k * d];
-    let mut cnt = vec![0u32; k];
+    let mut cnt = vec![0.0f64; k];
     for (p, &l) in label.iter().enumerate() {
-      cnt[l as usize] += 1;
+      let wp = w(p);
+      cnt[l as usize] += wp;
       for (s, v) in sum[l as usize * d..(l as usize + 1) * d]
         .iter_mut()
         .zip(&points[p * d..(p + 1) * d])
       {
-        *s += *v as f64;
+        *s += *v as f64 * wp;
       }
     }
     for c in 0..k {
-      if cnt[c] > 0 {
+      if cnt[c] > 0.0 {
         for j in 0..d {
-          cent[c * d + j] = (sum[c * d + j] / cnt[c] as f64) as f32;
+          cent[c * d + j] = (sum[c * d + j] / cnt[c]) as f32;
         }
       } else {
         // an empty cluster restarts on some other point
@@ -239,19 +261,36 @@ pub struct Palette {
 }
 
 impl Palette {
-  pub fn fit(sample: &[f32], d: usize, max_entries: usize, effort: Effort) -> Self {
+  /// `weights` says how much each sample row counts (how visible its splat is); empty = equal.
+  pub fn fit(
+    sample: &[f32],
+    weights: &[f32],
+    d: usize,
+    max_entries: usize,
+    effort: Effort,
+  ) -> Self {
     let n = sample.len() / d;
     let (_, coarse_iters, fine_iters) = effort.palette_params();
     let k1 = ((max_entries as f64).sqrt() as usize)
       .clamp(1, 256)
       .min(n.max(1));
     let k_fine = (max_entries / k1).max(1);
-    let coarse = kmeans(sample, d, k1, coarse_iters);
+    let weights = if weights.len() * d == sample.len() {
+      weights
+    } else {
+      &[]
+    };
+    let coarse = kmeans(sample, weights, d, k1, coarse_iters);
     let k1 = coarse.len() / d;
 
     let mut cells: Vec<Vec<f32>> = vec![Vec::new(); k1];
-    for p in sample.chunks_exact(d) {
-      cells[nearest_of(p, &coarse, d)].extend_from_slice(p);
+    let mut cell_w: Vec<Vec<f32>> = vec![Vec::new(); k1];
+    for (i, p) in sample.chunks_exact(d).enumerate() {
+      let c = nearest_of(p, &coarse, d);
+      cells[c].extend_from_slice(p);
+      if !weights.is_empty() {
+        cell_w[c].push(weights[i]);
+      }
     }
     // The cells are independent, so they are trained in parallel.
     let mut fine: Vec<Vec<f32>> = vec![Vec::new(); k1];
@@ -260,7 +299,7 @@ impl Palette {
       *out = if pts.is_empty() {
         coarse[c * d..(c + 1) * d].to_vec()
       } else {
-        kmeans(pts, d, k_fine, fine_iters)
+        kmeans(pts, &cell_w[c], d, k_fine, fine_iters)
       };
     });
     let (mut start, mut total) = (Vec::new(), 0usize);
@@ -349,6 +388,22 @@ mod tests {
   }
 
   #[test]
+  fn heavy_points_pull_the_palette() {
+    // Two groups of 1-d points: 1000 faint ones spread over 0..1, 10 heavy ones at 5.0. With two
+    // entries the heavy group must get its own; without weights it is swallowed.
+    let mut s = 3;
+    let mut pts: Vec<f32> = (0..1000).map(|_| rnd(&mut s)).collect();
+    pts.extend(std::iter::repeat_n(5.0, 10));
+    let mut w = vec![0.001f32; 1000];
+    w.extend(std::iter::repeat_n(1.0, 10));
+    let weighted = Palette::fit(&pts, &w, 1, 2, Effort::Balanced);
+    let e: Vec<f32> = weighted.entries();
+    assert!(e.iter().any(|v| (v - 5.0).abs() < 0.1), "{e:?}");
+    // palette fit with no weights still works
+    assert_eq!(Palette::fit(&pts, &[], 1, 2, Effort::Fast).len(), 2);
+  }
+
+  #[test]
   fn codebook_degenerate_inputs() {
     assert_eq!(Histogram::new(0.0, 1.0).codebook(4), vec![0.0; 4]);
     let mut h = Histogram::new(5.0, 5.0);
@@ -375,7 +430,7 @@ mod tests {
         }
       }
     }
-    let pal = Palette::fit(&pts, d, 64, Effort::Balanced);
+    let pal = Palette::fit(&pts, &[], d, 64, Effort::Balanced);
     assert!(
       pal.len() <= 64 && pal.len() >= blobs,
       "{} entries",
@@ -403,10 +458,10 @@ mod tests {
   fn palette_small_samples() {
     // fewer points than entries: no panic, labels valid
     let pts = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let pal = Palette::fit(&pts, 3, 100, Effort::Fast);
+    let pal = Palette::fit(&pts, &[], 3, 100, Effort::Fast);
     assert!(pal.len() >= 1 && pal.len() <= 2);
     assert!((pal.nearest(&[1.0, 2.0, 3.0]) as usize) < pal.len());
-    let one = Palette::fit(&[0.5, 0.5], 2, 100, Effort::Fast);
+    let one = Palette::fit(&[0.5, 0.5], &[], 2, 100, Effort::Fast);
     assert_eq!(one.len(), 1);
   }
 }

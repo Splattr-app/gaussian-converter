@@ -3,7 +3,7 @@
 use std::path::Path;
 
 /// File extensions the converter reads and writes.
-const SUPPORTED_FORMATS: [&str; 6] = ["ply", "spz", "splat", "csv", "sog", "ksplat"];
+const SUPPORTED_FORMATS: [&str; 7] = ["ply", "spz", "splat", "csv", "sog", "ksplat", "glb"];
 
 /// The index file of a streamed SOG dataset. As a source it selects the streamed reader, as an
 /// output it selects the streamed writer.

@@ -1,7 +1,10 @@
 use crate::args::{Job, WriteSettings};
 use crate::scratch::make_scratch;
 use crate::streamed::convert_to_streamed;
+use crate::streamed::effort_of;
 use crate::validate::{extension_of, is_streamed_index};
+use converter_core::fileset::ZipSink;
+use converter_core::formats::sog::export::{SogOptions, export_sog};
 use converter_core::{
   ConversionError, ExportOptions, Format, export_with, import, import_streamed_sog,
 };
@@ -24,7 +27,22 @@ pub fn run(job: &Job) -> Result<(), ConversionError> {
   }
   let output_format = output_format(&extension_of(&job.output), &job.write)?;
   let scene = read_scene(job)?;
-  write_file(&scene, &job.output, output_format, job.write.normals)
+  // A single .sog honours --sog-effort and --sog-palette-ratio when given
+  let sog = matches!(output_format, Format::SogV2 | Format::SogV3)
+    .then(|| SogOptions {
+      version: if output_format == Format::SogV2 { 2 } else { 3 },
+      effort: job
+        .streamed
+        .effort
+        .as_deref()
+        .map(effort_of)
+        .unwrap_or_default(),
+      palette_ratio: job.streamed.palette_ratio,
+      sort: true,
+      progress: None,
+    })
+    .filter(|_| job.streamed.effort.is_some() || job.streamed.palette_ratio.is_some());
+  write_file(&scene, &job.output, output_format, job.write.normals, sog)
 }
 
 /// The format to write for an output extension and the format-specific settings.
@@ -89,6 +107,7 @@ fn write_file(
   output_path: &str,
   format: Format,
   normals: bool,
+  sog: Option<SogOptions>,
 ) -> Result<(), ConversionError> {
   let output = Path::new(output_path);
   if std::fs::metadata(output).is_ok_and(|m| m.permissions().readonly()) {
@@ -104,14 +123,20 @@ fn write_file(
   let temp_path = output.with_file_name(format!(".{file_name}.gs-flux-{}.tmp", process::id()));
   let written = (|| -> Result<(), ConversionError> {
     let mut writer = BufWriter::new(File::create_new(&temp_path)?);
-    export_with(
-      scene,
-      &mut writer,
-      format,
-      &ExportOptions {
-        ply_normals: normals,
-      },
-    )?;
+    if let Some(sog) = &sog {
+      let mut zip = ZipSink::new(&mut writer);
+      export_sog(scene.store(), &mut zip, "", sog)?;
+      zip.finish()?;
+    } else {
+      export_with(
+        scene,
+        &mut writer,
+        format,
+        &ExportOptions {
+          ply_normals: normals,
+        },
+      )?;
+    }
     writer.flush()?;
     drop(writer);
     std::fs::rename(&temp_path, output)?;

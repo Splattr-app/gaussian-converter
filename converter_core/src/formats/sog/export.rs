@@ -155,6 +155,9 @@ pub fn export_sog<S: ScratchBuffer>(
   let (sample_cap, _, _) = opts.effort.palette_params();
   let stride = (n as usize / sample_cap).max(1);
   let mut sample: Vec<f32> = Vec::new();
+  // per sampled splat: opacity and the log area of its two largest axes
+  let mut sample_alpha: Vec<f32> = Vec::new();
+  let mut sample_area: Vec<f32> = Vec::new();
   store.for_each_chunk(batch, |b| {
     for s in b.iter() {
       let i = order.len();
@@ -166,6 +169,11 @@ pub fn export_sog<S: ScratchBuffer>(
       }
       if has_sh && i.is_multiple_of(stride) {
         sample.extend(s.sh_rest()[..d].iter().map(|v| fin(*v, -1e4, 1e4)));
+        let sc = s.scale().map(|v| fin(v, -30.0, 30.0));
+        let mut sorted = sc;
+        sorted.sort_by(|a, b| b.total_cmp(a));
+        sample_alpha.push(sigmoid(s.opacity()));
+        sample_area.push(sorted[0] + sorted[1]);
       }
     }
     Ok(())
@@ -283,9 +291,34 @@ pub fn export_sog<S: ScratchBuffer>(
     let mut shn_json = serde_json::Value::Null;
     if has_sh {
       report(0.42, "Fitting the SH palette");
-      let max_entries = opts.effort.palette_size(n as usize, opts.palette_ratio);
+      // the label image holds 16 bits (v2) or 24 bits (v3) per splat
+      let max_palette = if v3 { 262_144 } else { 65_536 };
+      // How much each sampled splat's colour shows on screen: opacity times the 4th root of the
+      // area of its two largest axes (relative to the median). The palette is trained on these
+      // weights, so the visible splats get the most accurate entries.
+      let sample_w: Vec<f32> = {
+        let mut sorted = sample_area.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+        let w: Vec<f32> = sample_alpha
+          .iter()
+          .zip(&sample_area)
+          .map(|(a, area)| {
+            let v = a.clamp(0.0, 1.0) * (0.25 * (area - median)).exp();
+            if v.is_finite() { v } else { 0.0 }
+          })
+          .collect();
+        if w.iter().any(|v| *v > 0.0) {
+          w
+        } else {
+          Vec::new()
+        }
+      };
+      let max_entries = opts
+        .effort
+        .palette_size(n as usize, opts.palette_ratio, max_palette);
       let palette = super::timing::time("sh palette fit", || {
-        Palette::fit(&sample, d, max_entries, opts.effort)
+        Palette::fit(&sample, &sample_w, d, max_entries, opts.effort)
       });
       drop(sample);
       let entries = palette.entries();
