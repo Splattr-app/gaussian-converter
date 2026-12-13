@@ -22,3 +22,5 @@ target
 #.idea/
 # Test output files
 **/tests_output/
+# Safety net: converted files must never land next to the test inputs
+**/test_data/*_converted.*

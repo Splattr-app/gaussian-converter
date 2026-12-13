@@ -14,6 +14,13 @@ use converter_core::{Exporter, Importer};
 
 fn main() {}
 
+/// Converted files go to `tests_output/` (git-ignored), never next to the committed inputs.
+#[cfg(test)]
+fn output_file(name: &str) -> std::io::Result<File> {
+  std::fs::create_dir_all("./tests_output")?;
+  File::create(format!("./tests_output/{name}"))
+}
+
 #[test]
 fn convert_spz_to_ply() -> Result<(), Box<dyn std::error::Error>> {
   const FILENAME: &str = "hornedlizard";
@@ -23,7 +30,7 @@ fn convert_spz_to_ply() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = SpzImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.ply", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.ply", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = PlyBinaryExporter::export(&scene, &mut writer);
@@ -42,7 +49,7 @@ fn convert_ply_to_spz() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = PlyImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.spz", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.spz", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = SpzV2Exporter::export(&scene, &mut writer);
@@ -61,7 +68,7 @@ fn convert_ply_to_splat() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = PlyImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.splat", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.splat", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = SplatExporter::export(&scene, &mut writer);
@@ -80,7 +87,7 @@ fn convert_ply_to_ply() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = PlyImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.ply", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.ply", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = PlyBinaryExporter::export(&scene, &mut writer);
@@ -99,7 +106,7 @@ fn convert_splat_to_spz() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = SplatImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.spz", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.spz", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = SpzV2Exporter::export(&scene, &mut writer);
@@ -118,7 +125,7 @@ fn convert_splat_to_csv() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = SplatImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.csv", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.csv", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = CsvExporter::export(&scene, &mut writer);
@@ -137,7 +144,7 @@ fn convert_splat_to_compressed_ply() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = SplatImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.compressed.ply", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.compressed.ply", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = PlyCompressedExporter::export(&scene, &mut writer);
@@ -156,7 +163,7 @@ fn convert_spz_to_compressed_ply() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = SpzImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.compressed.ply", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.compressed.ply", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = PlyCompressedExporter::export(&scene, &mut writer);
@@ -175,7 +182,7 @@ fn convert_csv_to_ply() -> Result<(), Box<dyn std::error::Error>> {
 
   let scene = CsvImporter::import(&mut reader)?;
 
-  let file: File = File::create(format!("./test_data/{}_converted.ply", FILENAME))?;
+  let file: File = output_file(&format!("{}_converted.ply", FILENAME))?;
   let mut writer = BufWriter::new(file);
 
   let _ = PlyBinaryExporter::export(&scene, &mut writer);

@@ -1,14 +1,6 @@
 use wasm_bindgen::prelude::*;
 
-use converter_core::{
-  ConversionError, Exporter, Importer, Scene,
-  formats::{
-    csv::{CsvExporter, CsvImporter},
-    ply::{PlyASCIIExporter, PlyBinaryExporter, PlyCompressedExporter, PlyImporter},
-    splat::{SplatExporter, SplatImporter},
-    spz::{SpzImporter, SpzV2Exporter},
-  },
-};
+use converter_core::{ConversionError, Format, export, import, scratch::MemScratch};
 
 #[wasm_bindgen]
 pub fn convert(
@@ -25,33 +17,60 @@ fn run_conversion(
   source_format: &str,
   target_format: &str,
 ) -> Result<Vec<u8>, ConversionError> {
-  // Import data from input bytes
+  let source: Format = source_format.parse()?;
+  let target: Format = target_format.parse()?;
 
-  // Use `&[u8]` as a reader. It implements `std::io::Read` directly.
-  let mut reader = input_data;
+  // `&[u8]` is a reader and `Vec<u8>` is a writer. Splats are kept in memory (there is no file
+  // system in the browser), capped well below the 4 GiB wasm32 limit so a huge or hostile file
+  // (e.g. a gzip bomb inside an .spz) fails with an error instead of crashing the tab.
+  // Scratch + output together stay under ~3 GiB, leaving room for the input copy.
+  const MAX_SCRATCH: u64 = 3 << 29; // 1.5 GiB
+  const MAX_OUTPUT: usize = 3 << 29; // 1.5 GiB
+  let scratch = Box::new(MemScratch::with_max_size(MAX_SCRATCH));
+  let scene = import(input_data, source, Some(scratch))?;
 
-  let scene: Scene = match source_format {
-    "ply" => PlyImporter::import(&mut reader)?,
-    "spz" => SpzImporter::import(&mut reader)?,
-    "csv" => CsvImporter::import(&mut reader)?,
-    "splat" => SplatImporter::import(&mut reader)?,
-    _ => return Err(ConversionError::UnsupportedFormat),
+  let mut writer = BoundedVec {
+    buf: Vec::new(),
+    max: MAX_OUTPUT,
   };
+  export(&scene, &mut writer, target)?;
+  Ok(writer.buf)
+}
 
-  // Export the scene into a new byte vector
+/// A `Vec<u8>` writer with a size cap whose allocations can fail with an error (a plain `Vec`
+/// aborts the module when wasm memory runs out).
+struct BoundedVec {
+  buf: Vec<u8>,
+  max: usize,
+}
 
-  // `Vec<u8>` can be used as a writer. It implements `std::io::Write`.
-  let mut writer = Vec::new();
-
-  match target_format {
-    "ascii_ply" => PlyASCIIExporter::export(&scene, &mut writer)?,
-    "binary_ply" => PlyBinaryExporter::export(&scene, &mut writer)?,
-    "compressed_ply" => PlyCompressedExporter::export(&scene, &mut writer)?,
-    "spz_v2" => SpzV2Exporter::export(&scene, &mut writer)?,
-    "csv" => CsvExporter::export(&scene, &mut writer)?,
-    "splat" => SplatExporter::export(&scene, &mut writer)?,
-    _ => return Err(ConversionError::UnsupportedFormat),
-  };
-
-  Ok(writer)
+impl std::io::Write for BoundedVec {
+  fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+    let too_big = || {
+      std::io::Error::new(
+        std::io::ErrorKind::OutOfMemory,
+        "the converted file is too large to create in the browser",
+      )
+    };
+    let new_len = self.buf.len().checked_add(data.len()).ok_or_else(too_big)?;
+    if new_len > self.max {
+      return Err(too_big());
+    }
+    if new_len > self.buf.capacity() {
+      let target = new_len
+        .max(self.buf.capacity().saturating_mul(2))
+        .min(self.max);
+      if self.buf.try_reserve(target - self.buf.len()).is_err() {
+        self
+          .buf
+          .try_reserve_exact(data.len())
+          .map_err(|_| too_big())?;
+      }
+    }
+    self.buf.extend_from_slice(data);
+    Ok(data.len())
+  }
+  fn flush(&mut self) -> std::io::Result<()> {
+    Ok(())
+  }
 }

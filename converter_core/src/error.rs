@@ -11,6 +11,9 @@ pub enum ConversionError {
   #[error("Failed to write {format}: {message}")]
   WriteError { format: String, message: String },
 
+  #[error("Scratch buffer full: {0}")]
+  ScratchFull(String),
+
   #[error("Unsupported format")]
   UnsupportedFormat,
 

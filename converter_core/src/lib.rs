@@ -1,7 +1,12 @@
+pub mod api;
 pub mod error;
 pub mod formats;
 pub mod helpers;
+pub mod record;
+pub mod scratch;
+pub mod store;
 
+pub use api::{Format, SplatScene, export, import};
 pub use error::ConversionError;
 
 #[derive(Debug, Clone)]
@@ -30,4 +35,21 @@ pub trait Importer {
 /// The `Write` trait is used to support streaming to files, etc.
 pub trait Exporter {
   fn export(scene: &Scene, writer: &mut impl std::io::Write) -> Result<(), ConversionError>;
+}
+
+/// Streaming importer: decodes a byte stream into a [`store::SplatStore`] backed by `scratch`.
+/// The SH degree is taken from the file, so the importer creates the store.
+pub trait StreamImporter {
+  fn import_splats<R: std::io::Read, S: scratch::ScratchBuffer>(
+    reader: R,
+    scratch: S,
+  ) -> Result<store::SplatStore<S>, ConversionError>;
+}
+
+/// Streaming exporter: writes the splats of a store to a byte stream, reading in chunks.
+pub trait StreamExporter {
+  fn export_splats<S: scratch::ScratchBuffer, W: std::io::Write>(
+    store: &store::SplatStore<S>,
+    writer: W,
+  ) -> Result<(), ConversionError>;
 }
