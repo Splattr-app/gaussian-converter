@@ -121,6 +121,33 @@ struct ConversionResult {
   size: u64, // File size in bytes
 }
 
+/// Settings that only some formats use, as they come from the panel.
+#[derive(Clone, Copy)]
+struct Extras {
+  /// PLY: write the all-zero nx, ny, nz columns.
+  ply_normals: bool,
+  /// SPZ v2 and v3: gzip effort, 1 to 9.
+  spz_level: u32,
+  /// Keep splats with NaN or infinite values instead of dropping them.
+  keep_invalid: bool,
+}
+
+impl Extras {
+  fn new(ply_normals: Option<bool>, spz_level: Option<u32>, keep_invalid: Option<bool>) -> Self {
+    Self {
+      ply_normals: ply_normals.unwrap_or(true),
+      spz_level: spz_level.unwrap_or(ExportOptions::default().spz_level),
+      keep_invalid: keep_invalid.unwrap_or(false),
+    }
+  }
+}
+
+impl Default for Extras {
+  fn default() -> Self {
+    Self::new(None, None, None)
+  }
+}
+
 #[tauri::command]
 async fn convert_to_temp_file(
   app: AppHandle,
@@ -131,6 +158,8 @@ async fn convert_to_temp_file(
   sog_effort: Option<String>,
   threads: Option<usize>,
   ply_normals: Option<bool>,
+  spz_level: Option<u32>,
+  keep_invalid: Option<bool>,
 ) -> Result<ConversionResult, String> {
   let flag = state.begin();
   converter_core::set_thread_limit(threads);
@@ -141,7 +170,7 @@ async fn convert_to_temp_file(
     &source_format,
     &target_format,
     sog_effort,
-    ply_normals.unwrap_or(true),
+    Extras::new(ply_normals, spz_level, keep_invalid),
   );
   or_cancelled(&flag, r)
 }
@@ -153,7 +182,7 @@ fn convert_file_inner(
   source_format: &str,
   target_format: &str,
   sog_effort: Option<String>,
-  ply_normals: bool,
+  extras: Extras,
 ) -> Result<ConversionResult, String> {
   let temp_dir = cache_dir().unwrap_or_else(env::temp_dir);
   let unique_id = Uuid::new_v4().to_string();
@@ -174,8 +203,11 @@ fn convert_file_inner(
   let scratch = scratch_in(&temp_dir, flag)?;
 
   let input_file = File::open(&input_path).map_err(|e| e.to_string())?;
-  let scene =
+  let mut scene =
     import(BufReader::new(input_file), source, Some(scratch)).map_err(|e| e.to_string())?;
+  if !extras.keep_invalid {
+    scene.remove_invalid().map_err(|e| e.to_string())?;
+  }
 
   let written = write_scene(
     &scene,
@@ -184,7 +216,7 @@ fn convert_file_inner(
     target_format,
     sog_effort.as_deref(),
     progress,
-    ply_normals,
+    extras,
   );
   if let Err(e) = written {
     let _ = fs::remove_file(&temp_file_path); // never leave a half-written file
@@ -216,7 +248,7 @@ fn write_scene(
   target_name: &str,
   sog_effort: Option<&str>,
   progress: Option<Progress>,
-  ply_normals: bool,
+  extras: Extras,
 ) -> Result<(), String> {
   let mut writer = BufWriter::new(File::create(path).map_err(|e| e.to_string())?);
   if matches!(target, Format::Sog | Format::SogV2 | Format::SogV3) && sog_effort.is_some() {
@@ -237,8 +269,16 @@ fn write_scene(
     .map_err(|e| e.to_string())?;
     zip.finish().map_err(|e| e.to_string())?;
   } else {
-    export_with(scene, &mut writer, target, &ExportOptions { ply_normals })
-      .map_err(|e| e.to_string())?;
+    export_with(
+      scene,
+      &mut writer,
+      target,
+      &ExportOptions {
+        ply_normals: extras.ply_normals,
+        spz_level: extras.spz_level,
+      },
+    )
+    .map_err(|e| e.to_string())?;
   }
   std::io::Write::flush(&mut writer).map_err(|e| e.to_string())
 }
@@ -332,6 +372,8 @@ async fn convert_streamed_to_temp_file(
   sog_effort: Option<String>,
   threads: Option<usize>,
   ply_normals: Option<bool>,
+  spz_level: Option<u32>,
+  keep_invalid: Option<bool>,
 ) -> Result<ConversionResult, String> {
   let flag = state.begin();
   converter_core::set_thread_limit(threads);
@@ -343,7 +385,7 @@ async fn convert_streamed_to_temp_file(
     include_environment,
     target_format,
     sog_effort,
-    ply_normals.unwrap_or(true),
+    Extras::new(ply_normals, spz_level, keep_invalid),
   );
   or_cancelled(&flag, r)
 }
@@ -356,7 +398,7 @@ fn convert_streamed_inner(
   include_environment: bool,
   target_format: String,
   sog_effort: Option<String>,
-  ply_normals: bool,
+  extras: Extras,
 ) -> Result<ConversionResult, String> {
   let temp_dir = work_dir();
   let dir = Path::new(&index_path)
@@ -365,13 +407,16 @@ fn convert_streamed_inner(
   let target: Format = target_format
     .parse()
     .map_err(|e: converter_core::ConversionError| e.to_string())?;
-  let scene = import_streamed_sog(
+  let mut scene = import_streamed_sog(
     dir,
     lod,
     include_environment,
     Some(scratch_in(&temp_dir, flag)?),
   )
   .map_err(|e| e.to_string())?;
+  if !extras.keep_invalid {
+    scene.remove_invalid().map_err(|e| e.to_string())?;
+  }
   let ext = output_extension(&target_format);
   let out = temp_dir.join(format!("{}.{}", Uuid::new_v4(), ext));
   if let Err(e) = write_scene(
@@ -381,7 +426,7 @@ fn convert_streamed_inner(
     &target_format,
     sog_effort.as_deref(),
     progress,
-    ply_normals,
+    extras,
   ) {
     let _ = fs::remove_file(&out);
     return Err(e);
@@ -596,7 +641,15 @@ mod tests {
       .unwrap_or_default();
     // flag already set: the first scratch access fails
     let flag = Arc::new(AtomicBool::new(true));
-    let r = convert_file_inner(&flag, None, sample(), "splat", "spz_v4", None, true);
+    let r = convert_file_inner(
+      &flag,
+      None,
+      sample(),
+      "splat",
+      "spz_v4",
+      None,
+      Extras::default(),
+    );
     assert_eq!(or_cancelled(&flag, r).unwrap_err(), CANCELLED);
     let after: Vec<_> = fs::read_dir(work_dir())
       .map(|d| d.flatten().map(|e| e.file_name()).collect())
@@ -610,7 +663,16 @@ mod tests {
   #[test]
   fn an_uncancelled_conversion_works_and_a_real_error_is_not_called_cancelled() {
     let flag = Arc::new(AtomicBool::new(false));
-    let ok = convert_file_inner(&flag, None, sample(), "splat", "spz_v3", None, true).unwrap();
+    let ok = convert_file_inner(
+      &flag,
+      None,
+      sample(),
+      "splat",
+      "spz_v3",
+      None,
+      Extras::default(),
+    )
+    .unwrap();
     assert!(ok.size > 0);
     let _ = fs::remove_file(ok.path);
     let bad = convert_file_inner(
@@ -620,7 +682,7 @@ mod tests {
       "splat",
       "spz_v3",
       None,
-      true,
+      Extras::default(),
     );
     let msg = or_cancelled(&flag, bad).unwrap_err();
     assert_ne!(msg, CANCELLED);

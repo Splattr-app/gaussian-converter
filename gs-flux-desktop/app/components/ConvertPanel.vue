@@ -58,6 +58,11 @@ const threadCount = computed(() => {
 const isSogTarget = computed(() => selectedFormat.value.startsWith("sog"));
 const isPlyTarget = computed(() => ["binary_ply", "ascii_ply"].includes(selectedFormat.value));
 const plyNormals = ref(true);
+// SPZ v2 and v3 are gzip files: 1 is quickest, 9 smallest
+const spzLevel = ref("5");
+const isSpzTarget = computed(() => ["spz_v2", "spz_v3"].includes(selectedFormat.value));
+// splats with NaN or infinite values are dropped unless this is on
+const keepInvalid = ref(false);
 
 const isStreamedInput = computed(
   () => selectedFile.value?.name === "lod-meta.json",
@@ -146,6 +151,8 @@ async function convertFile() {
           sogEffort: effort,
           threads: threadCount.value,
           plyNormals: isPlyTarget.value ? plyNormals.value : null,
+          spzLevel: isSpzTarget.value ? Number(spzLevel.value) : null,
+          keepInvalid: keepInvalid.value,
         })
       : await invoke<ConversionResult>("convert_to_temp_file", {
           inputPath: selectedFile.value.path,
@@ -154,6 +161,8 @@ async function convertFile() {
           sogEffort: effort,
           threads: threadCount.value,
           plyNormals: isPlyTarget.value ? plyNormals.value : null,
+          spzLevel: isSpzTarget.value ? Number(spzLevel.value) : null,
+          keepInvalid: keepInvalid.value,
         });
     tempFilePath.value = result.path;
     convertedFileSize.value = result.size;
@@ -322,6 +331,28 @@ onBeforeUnmount(() => unlisten?.());
         </Button>
       </CardFooter>
 
+      <!-- SPZ options -->
+      <CardContent v-if="isSpzTarget" class="pt-0">
+        <div class="flex items-center justify-between gap-4 rounded-md border p-3">
+          <div class="space-y-0.5">
+            <Label>Compression</Label>
+            <p class="text-xs text-muted-foreground">
+              Higher levels make a smaller file but take longer. Above 5 the gain is small.
+            </p>
+          </div>
+          <Select v-model="spzLevel" :disabled="isConverting">
+            <SelectTrigger class="w-44"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1">1 - Fastest</SelectItem>
+              <SelectItem value="3">3</SelectItem>
+              <SelectItem value="5">5 - Balanced</SelectItem>
+              <SelectItem value="7">7</SelectItem>
+              <SelectItem value="9">9 - Smallest</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </CardContent>
+
       <!-- PLY options -->
       <CardContent v-if="isPlyTarget" class="pt-0">
         <div class="flex items-center justify-between gap-4 rounded-md border p-3">
@@ -333,6 +364,20 @@ onBeforeUnmount(() => unlisten?.());
             </p>
           </div>
           <Switch id="ply-normals" v-model="plyNormals" :disabled="isConverting" />
+        </div>
+      </CardContent>
+
+      <!-- Invalid splats -->
+      <CardContent class="pt-0">
+        <div class="flex items-center justify-between gap-4 rounded-md border p-3">
+          <div class="space-y-0.5">
+            <Label for="keep-invalid">Keep invalid splats</Label>
+            <p class="text-xs text-muted-foreground">
+              Splats with NaN or infinite values cannot be drawn and are dropped by default.
+              Turn this on for an exact copy.
+            </p>
+          </div>
+          <Switch id="keep-invalid" v-model="keepInvalid" :disabled="isConverting" />
         </div>
       </CardContent>
 

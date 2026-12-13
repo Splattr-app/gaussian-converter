@@ -2,9 +2,11 @@
 //!
 //! The splats are one point primitive whose attributes hold position, rotation, scale, opacity
 //! and the spherical harmonics (degree 0 to 3). glTF is Y-up while 3DGS files (PLY, SPZ, SOG...)
-//! are Y-down, so the splats are rotated 180 degrees about X on the way in and out:
-//! `(x, y, z) -> (x, -y, -z)`. That rotation is exact for the rotation quaternions and for the
-//! SH, where it only flips the sign of some coefficients. Reading then writing a file gives the
+//! are Y-down, so the splats are rotated 180 degrees about Z on the way in and out:
+//! `(x, y, z) -> (-x, -y, z)`. This is the frame the splat ecosystem uses for glTF (the same
+//! turn viewers apply to a 3DGS scene to stand it up), so files open the same way in other
+//! tools. The rotation is exact for the rotation quaternions and for the SH, where it only
+//! flips the sign of some coefficients. Reading then writing a file gives the
 //! same splats back, up to float rounding.
 //!
 //! Reading accepts the component types the extension allows (float32, normalised integers) and
@@ -45,17 +47,18 @@ fn werr(message: impl Into<String>) -> ConversionError {
 
 // ------------------------------------------------------------------ coordinate frame
 
-/// Sign of each SH coefficient (degree 1 to 3, in file order) under `(x, y, z) -> (x, -y, -z)`.
-/// Every SH basis function is a polynomial in x, y, z, so its sign is `(-1)^(powers of y and z)`.
+/// Sign of each SH coefficient (degree 1 to 3, in file order) under `(x, y, z) -> (-x, -y, z)`.
+/// Every SH basis function is a polynomial in x, y, z, so its sign is `(-1)^(powers of x and y)`.
 const SH_FLIP: [f32; 15] = [
-  -1.0, -1.0, 1.0, // l = 1: -y, z, -x
-  -1.0, 1.0, 1.0, -1.0, 1.0, // l = 2: xy, yz, 2z^2-x^2-y^2, xz, x^2-y^2
-  -1.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0, // l = 3
+  -1.0, 1.0, -1.0, // l = 1: -y, z, -x
+  1.0, -1.0, 1.0, -1.0, 1.0, // l = 2: xy, yz, 2z^2-x^2-y^2, xz, x^2-y^2
+  -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, // l = 3
 ];
 
-/// Rotate a `[w, x, y, z]` quaternion by 180 degrees about X (the same map in both directions).
+/// Rotate a `[w, x, y, z]` quaternion by 180 degrees about Z (the same map in both directions):
+/// the product `(0, 0, 0, 1) * q`.
 fn flip_quat(q: [f32; 4]) -> [f32; 4] {
-  [-q[1], q[0], -q[3], q[2]]
+  [-q[3], -q[2], q[1], q[0]]
 }
 
 fn normalize_quat(mut q: [f32; 4]) -> [f32; 4] {
@@ -584,9 +587,9 @@ impl StreamImporter for GlbImporter {
             None => e,
           };
           let mut sp = block.push_zeroed();
-          // glTF frame (node placement applied), then into the 3DGS frame: y and z flip
+          // glTF frame (node placement applied), then into the 3DGS frame: x and y flip
           let g = [0, 1, 2].map(|k| p.position.get(bin, v, k) * s + t[k]);
-          sp.set_position([g[0], -g[1], -g[2]]);
+          sp.set_position([-g[0], -g[1], g[2]]);
           // glTF stores the quaternion as x y z w
           let q = [3, 0, 1, 2].map(|k| p.rotation.get(bin, v, k));
           sp.set_rotation(normalize_quat(flip_quat(q)));
@@ -738,7 +741,7 @@ impl StreamExporter for GlbExporter {
       for s in b.iter() {
         let f = |v: f32| v.to_le_bytes();
         let p = s.position();
-        for v in [fin(p[0]), -fin(p[1]), -fin(p[2])] {
+        for v in [-fin(p[0]), -fin(p[1]), fin(p[2])] {
           out.extend_from_slice(&f(v));
         }
         let q = flip_quat(normalize_quat(s.rotation()));
@@ -912,7 +915,7 @@ mod tests {
   #[test]
   fn sh_signs_match_a_rotation_of_the_view_direction() {
     // colour in the 3DGS frame for direction d must equal the colour in the glTF frame for the
-    // rotated direction (x, -y, -z), using the sign-flipped coefficients
+    // rotated direction (-x, -y, z), using the sign-flipped coefficients
     let mut seed = 99;
     for _ in 0..50 {
       let coef: Vec<f32> = (0..15).map(|_| rnd(&mut seed) - 0.5).collect();
@@ -921,7 +924,7 @@ mod tests {
         rnd(&mut seed) - 0.5,
         rnd(&mut seed) - 0.5,
       ];
-      let dr = [d[0], -d[1], -d[2]];
+      let dr = [-d[0], -d[1], d[2]];
       let before: f32 = basis(d).iter().zip(&coef).map(|(b, c)| b * c).sum();
       let after: f32 = basis(dr)
         .iter()
@@ -969,7 +972,7 @@ mod tests {
       let b = rot(flip_quat(q), v);
       // the flipped quaternion is R * q, so it turns any vector like q does, then applies R
       assert!(
-        (a[0] - b[0]).abs() < 1e-5 && (-a[1] - b[1]).abs() < 1e-5 && (-a[2] - b[2]).abs() < 1e-5
+        (-a[0] - b[0]).abs() < 1e-5 && (-a[1] - b[1]).abs() < 1e-5 && (a[2] - b[2]).abs() < 1e-5
       );
     }
   }
@@ -1039,13 +1042,16 @@ mod tests {
     let node = json!({"mesh": 0, "translation": [10.0, 0.0, 0.0], "scale": [2.0, 2.0, 2.0]});
     let store = GlbImporter::import_splats(&tiny_glb(node, None)[..], MemScratch::new()).unwrap();
     let s = &all(&store)[0];
-    // position (1,2,3) * 2 + (10,0,0) = (12,4,6), then y and z flip
-    assert_eq!(&s[0..3], &[12.0, -4.0, -6.0]);
+    // position (1,2,3) * 2 + (10,0,0) = (12,4,6), then x and y flip
+    assert_eq!(&s[0..3], &[-12.0, -4.0, 6.0]);
     // scale unorm8 100/255 * 2
     assert!((s[3].exp() - 100.0 / 255.0 * 2.0).abs() < 1e-5);
-    // identity quaternion flipped by 180 degrees about X is [0, 1, 0, 0]
+    // identity quaternion turned by 180 degrees about Z is [0, 0, 0, 1] (w x y z)
     assert!(
-      s[6].abs() < 1e-6 && (s[7].abs() - 1.0).abs() < 1e-6,
+      s[6].abs() < 1e-6
+        && s[7].abs() < 1e-6
+        && s[8].abs() < 1e-6
+        && (s[9].abs() - 1.0).abs() < 1e-6,
       "{:?}",
       &s[6..10]
     );

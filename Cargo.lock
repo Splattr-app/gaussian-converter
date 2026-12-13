@@ -746,7 +746,7 @@ checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 
 [[package]]
 name = "converter_core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "csv",
  "flate2",
@@ -1281,6 +1281,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a3d7db9596fecd151c5f638c0ee5d5bd487b6e0ea232e5dc96d5250f6f94b1d"
 dependencies = [
  "crc32fast",
+ "libz-rs-sys",
  "miniz_oxide",
 ]
 
@@ -1694,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "gs-flux"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clap",
  "converter_core",
@@ -1703,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "gs-flux-desktop"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "converter_core",
  "dirs-next",
@@ -2321,6 +2322,15 @@ dependencies = [
  "cc",
  "glob",
  "pkg-config",
+]
+
+[[package]]
+name = "libz-rs-sys"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c10501e7805cee23da17c7790e59df2870c0d4043ec6d03f67d31e2b53e77415"
+dependencies = [
+ "zlib-rs",
 ]
 
 [[package]]
@@ -5075,7 +5085,7 @@ dependencies = [
 
 [[package]]
 name = "wasm"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "converter_core",
  "js-sys",
@@ -6062,6 +6072,12 @@ dependencies = [
  "quote",
  "syn 2.0.106",
 ]
+
+[[package]]
+name = "zlib-rs"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40990edd51aae2c2b6907af74ffb635029d5788228222c4bb811e9351c0caad3"
 
 [[package]]
 name = "zvariant"

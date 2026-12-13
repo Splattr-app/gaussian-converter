@@ -7,8 +7,6 @@
 
 Supported formats: PLY (binary, ASCII and compressed), SPZ, SOG (also streamed LOD), KSPLAT, glTF (`.glb` with `KHR_gaussian_splatting`), SPLAT and CSV.
 
-Supported formats: PLY (binary, ASCII and compressed), SPZ, SOG (also streamed LOD), KSPLAT, glTF (`.glb` with `KHR_gaussian_splatting`), SPLAT and CSV.
-
 
 ## Installation
 
@@ -41,6 +39,12 @@ SPZ output must say which version to write, there is no default: `--spz-version 
 ```bash
 gs-flux scene.ply scene.spz --spz-version 4
 ```
+
+SPZ versions 2 and 3 are gzip files, and `--spz-level 1..9` (default 5) trades time for size: level 1 is the fastest, 9 the smallest, and levels above 5 only save a few percent more for much longer runs. Version 4 uses zstd and ignores it. Like the reference encoder, SPZ keeps 5 bits of each degree-1 SH value and 4 bits of the rest, and 12 fractional bits for positions (more for small scenes).
+
+#### Invalid splats
+
+Splats that hold a NaN anywhere, or an infinite position, scale, rotation or SH value, cannot be drawn and are dropped on reading, with a note on stderr. An infinite opacity is kept: it is just a fully opaque splat. `--keep-invalid` keeps everything.
 
 #### SOG
 
@@ -87,7 +91,7 @@ gs-flux scene.ply scene.ksplat --ksplat-level 1
 
 #### glTF (.glb)
 
-`.glb` files with the `KHR_gaussian_splatting` extension can be read and written. SH is kept up to degree 3 (higher bands are dropped on write). glTF is Y-up and most splat files are Y-down, so the splats are rotated 180° about X when converting to or from glTF; the rotation is exact and a round trip gives the same splats back. Node transforms with a rotation or a non-uniform scale are not read, and `.gltf` files with separate buffers are not supported.
+`.glb` files with the `KHR_gaussian_splatting` extension can be read and written. SH is kept up to degree 3 (higher bands are dropped on write). glTF is Y-up and most splat files are Y-down, so the splats are rotated 180° about Z (the same frame other splat tools use for glTF) when converting to or from glTF; the rotation is exact and a round trip gives the same splats back. Node transforms with a rotation or a non-uniform scale are not read, and `.gltf` files with separate buffers are not supported.
 
 ```bash
 gs-flux scene.ply scene.glb

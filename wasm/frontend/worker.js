@@ -30,10 +30,10 @@ self.onmessage = async (e) => {
     // This will only run the initialization logic on the very first message.
     await initializeWasm();
 
-    const { inputData, srcFmt, tgtFmt } = e.data;
+    const { inputData, srcFmt, tgtFmt, spzLevel, keepInvalid } = e.data;
 
     // Perform the heavy computation (this is synchronous within the worker).
-    const outputData = convert(inputData, srcFmt, tgtFmt);
+    const outputData = convert(inputData, srcFmt, tgtFmt, spzLevel, keepInvalid);
 
     // Send the result back to the main thread.
     // The ArrayBuffer is transferred for performance (zero-copy).

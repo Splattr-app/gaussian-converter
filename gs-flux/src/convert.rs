@@ -26,7 +26,15 @@ pub fn run(job: &Job) -> Result<(), ConversionError> {
     );
   }
   let output_format = output_format(&extension_of(&job.output), &job.write)?;
-  let scene = read_scene(job)?;
+  let mut scene = read_scene(job)?;
+  if !job.keep_invalid {
+    let removed = scene.remove_invalid()?;
+    if removed > 0 {
+      eprintln!(
+        "Dropped {removed} splat(s) with NaN or infinite values (--keep-invalid keeps them)"
+      );
+    }
+  }
   // A single .sog honours --sog-effort and --sog-palette-ratio when given
   let sog = matches!(output_format, Format::SogV2 | Format::SogV3)
     .then(|| SogOptions {
@@ -42,7 +50,14 @@ pub fn run(job: &Job) -> Result<(), ConversionError> {
       progress: None,
     })
     .filter(|_| job.streamed.effort.is_some() || job.streamed.palette_ratio.is_some());
-  write_file(&scene, &job.output, output_format, job.write.normals, sog)
+  write_file(
+    &scene,
+    &job.output,
+    output_format,
+    job.write.normals,
+    job.write.spz_level,
+    sog,
+  )
 }
 
 /// The format to write for an output extension and the format-specific settings.
@@ -107,6 +122,7 @@ fn write_file(
   output_path: &str,
   format: Format,
   normals: bool,
+  spz_level: u32,
   sog: Option<SogOptions>,
 ) -> Result<(), ConversionError> {
   let output = Path::new(output_path);
@@ -134,6 +150,7 @@ fn write_file(
         format,
         &ExportOptions {
           ply_normals: normals,
+          spz_level,
         },
       )?;
     }

@@ -67,6 +67,26 @@
         </div>
       </div>
 
+      <div class="format-selectors">
+        <div class="select-group" id="spz-level-group" hidden>
+          <label for="spz-level">SPZ compression:</label>
+          <select id="spz-level">
+            <option value="1">1 - Fastest</option>
+            <option value="3">3</option>
+            <option value="5" selected>5 - Balanced</option>
+            <option value="7">7</option>
+            <option value="9">9 - Smallest</option>
+          </select>
+        </div>
+
+        <div class="select-group">
+          <label for="keep-invalid" title="Splats with NaN or infinite values cannot be drawn and are dropped by default">
+            <input type="checkbox" id="keep-invalid">
+            Keep invalid splats
+          </label>
+        </div>
+      </div>
+
       <div class="button-container">
         <button id="convert-btn" class="convert-button">Convert</button>
         <div class="loader" id="loader"></div>

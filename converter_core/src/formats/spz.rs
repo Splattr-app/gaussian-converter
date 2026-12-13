@@ -475,6 +475,20 @@ impl StreamImporter for SpzImporter {
 fn u8i(v: i32) -> u8 {
   v.clamp(0, 255) as u8
 }
+/// SH bits kept by the writer for degree 1 and for degrees 2 and 3, as in the reference encoder.
+const SH1_BITS: u32 = 5;
+const SH_REST_BITS: u32 = 4;
+
+/// One SH value as a byte rounded to a multiple of `2^(8 - bits)`.
+fn quantize_sh(v: f32, bits: u32) -> u8 {
+  if !v.is_finite() {
+    return 128;
+  }
+  let bucket = 1i32 << (8 - bits);
+  let q = (v * 128.0).round() as i32 + 128;
+  ((q + bucket / 2) / bucket * bucket).clamp(0, 255) as u8
+}
+
 fn u8f(v: f32) -> u8 {
   if v.is_finite() {
     u8i(v.round() as i32)
@@ -588,18 +602,36 @@ fn write_sections<S: ScratchBuffer, W: Write>(
   }
   if per_channel > 0 {
     pass(&mut |s, o| {
+      // Like the reference writer, the SH values keep only the top 5 bits (degree 1) or 4 bits
+      // (degrees 2 and 3). The low bits are zero, which gzip and zstd squeeze out.
       s.sh_rest()[..per_channel * 3]
         .iter()
-        .for_each(|&v| o.push(u8f(v * 128.0 + 128.0)))
+        .enumerate()
+        .for_each(|(i, &v)| o.push(quantize_sh(v, if i < 9 { SH1_BITS } else { SH_REST_BITS })))
     })?;
   }
   Ok(())
 }
 
+/// Gzip effort used for SPZ v2 and v3 unless a level is given: 1 is fastest, 9 smallest.
+pub const DEFAULT_GZIP_LEVEL: u32 = 5;
+
 impl<const VERSION: u32> StreamExporter for SpzExporter<VERSION> {
   fn export_splats<S: ScratchBuffer, W: Write>(
     store: &SplatStore<S>,
+    writer: W,
+  ) -> Result<(), ConversionError> {
+    Self::export_with_level(store, writer, DEFAULT_GZIP_LEVEL)
+  }
+}
+
+impl<const VERSION: u32> SpzExporter<VERSION> {
+  /// Write the scene with a gzip effort of `level` (1 fastest to 9 smallest, clamped). SPZ v4
+  /// is compressed with zstd instead and ignores the level.
+  pub fn export_with_level<S: ScratchBuffer, W: Write>(
+    store: &SplatStore<S>,
     mut writer: W,
+    level: u32,
   ) -> Result<(), ConversionError> {
     let fail = |message: String| ConversionError::WriteError {
       format: "SPZ".to_string(),
@@ -636,7 +668,15 @@ impl<const VERSION: u32> StreamExporter for SpzExporter<VERSION> {
     } else {
       ((8_388_607.0f32 / max_val).log2().floor() as i32).max(0)
     };
-    let fractional_bits = fb_from_range.clamp(4, 20) as u8;
+    // 12 fractional bits is what the reference encoder always uses (a step of 1/4096). A small
+    // scene gets more, so that the step stays below 1/65536 of its size, and a very large one
+    // fewer, to stay inside 24 bits.
+    let relative = if max_val <= 1e-12 {
+      20
+    } else {
+      (16.0 - max_val.log2()).floor() as i32
+    };
+    let fractional_bits = fb_from_range.min(relative.max(12)).clamp(4, 20) as u8;
 
     if VERSION < 4 {
       let mut header = [0u8; 16];
@@ -645,7 +685,8 @@ impl<const VERSION: u32> StreamExporter for SpzExporter<VERSION> {
       header[8..12].copy_from_slice(&count.to_le_bytes());
       header[12] = degree as u8;
       header[13] = fractional_bits;
-      let mut enc = flate2::write::GzEncoder::new(writer, flate2::Compression::fast());
+      let mut enc =
+        flate2::write::GzEncoder::new(writer, flate2::Compression::new(level.clamp(1, 9)));
       enc.write_all(&header).map_err(werr)?;
       let mut target = Target::Gzip(enc);
       write_sections(store, &mut target, VERSION, degree, fractional_bits)?;

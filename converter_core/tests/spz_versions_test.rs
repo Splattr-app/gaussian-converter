@@ -136,8 +136,11 @@ fn check(
     assert!((sx - sy).abs() < 0.005, "splat {i} opacity {sx} {sy}");
     let n = sh_rest_len(degree);
     for k in 0..n {
+      // 5 bits for degree 1 (the first 9 values) and 4 bits for the rest, so a value can be
+      // off by half a step (4/128 and 8/128) plus the rounding of the byte (1/128)
+      let tolerance = if k < 9 { 0.04 } else { 0.07 };
       assert!(
-        (x[SH_REST + k] - y[SH_REST + k]).abs() < 0.01,
+        (x[SH_REST + k] - y[SH_REST + k]).abs() < tolerance,
         "splat {i} sh {k}"
       );
     }
@@ -426,4 +429,44 @@ fn truncated_and_corrupted_files_never_panic() {
       let _ = import(&b); // an error or a (possibly garbled) scene, but no panic
     }
   }
+}
+
+#[test]
+fn spz_level_changes_the_size_not_the_splats() {
+  use converter_core::{ExportOptions, Format, SplatScene, export_with, import};
+  let ply = std::fs::read("test_data/ball_refined.ply").expect("test file");
+  let scene: SplatScene = import(&ply[..], Format::Ply, None).unwrap();
+  let write = |format, spz_level| {
+    let mut out = Vec::new();
+    let options = ExportOptions {
+      spz_level,
+      ..ExportOptions::default()
+    };
+    export_with(&scene, &mut out, format, &options).unwrap();
+    out
+  };
+  let fast = write(Format::SpzV3, 1);
+  let small = write(Format::SpzV3, 9);
+  assert!(
+    small.len() < fast.len(),
+    "{} vs {}",
+    small.len(),
+    fast.len()
+  );
+  // out-of-range levels are clamped instead of failing
+  write(Format::SpzV3, 0);
+  write(Format::SpzV2, 99);
+  // the level never changes what is stored
+  let a = import(&fast[..], Format::Spz, None).unwrap();
+  let b = import(&small[..], Format::Spz, None).unwrap();
+  let (mut x, mut y) = (Vec::new(), Vec::new());
+  a.store()
+    .for_each_chunk(4096, |c| Ok(x.extend_from_slice(c.as_floats())))
+    .unwrap();
+  b.store()
+    .for_each_chunk(4096, |c| Ok(y.extend_from_slice(c.as_floats())))
+    .unwrap();
+  assert_eq!(x, y);
+  // v4 ignores it
+  assert_eq!(write(Format::SpzV4, 1), write(Format::SpzV4, 9));
 }

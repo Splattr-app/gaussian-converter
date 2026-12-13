@@ -31,6 +31,15 @@ pub struct Params {
   #[arg(long)]
   no_normals: bool,
 
+  /// Keep splats that hold NaN or infinite values instead of dropping them. They cannot be drawn
+  /// and some formats cannot store them, but this keeps the output a faithful copy
+  #[arg(long)]
+  keep_invalid: bool,
+
+  /// SPZ v2/v3 gzip effort for .spz output, from 1 (fastest) to 9 (smallest file). SPZ v4 uses zstd and ignores it
+  #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=9), default_value_t = 5)]
+  spz_level: u32,
+
   /// KSPLAT compression level for .ksplat output: 0 is 32-bit floats, 1 uses 16-bit positions and
   /// half floats, 2 also stores SH in 8 bits. KSPLAT holds SH up to degree 2 and drops higher bands
   #[arg(long, value_name = "N", value_parser = ["0", "1", "2"], default_value = "0")]
@@ -117,6 +126,8 @@ pub struct WriteSettings {
   pub spz_version: Option<String>,
   /// SOG: `2` or `3`.
   pub sog_version: String,
+  /// SPZ v2 and v3: gzip effort, 1 to 9.
+  pub spz_level: u32,
   /// KSPLAT: compression level `0`, `1` or `2`.
   pub ksplat_level: String,
   /// PLY: write the all-zero `nx ny nz` columns.
@@ -130,6 +141,8 @@ pub struct Job {
   pub threads: Option<usize>,
   pub timing: bool,
   pub write: WriteSettings,
+  /// Keep splats with NaN or infinite values (the default drops them).
+  pub keep_invalid: bool,
   pub streamed: StreamedParams,
   pub scratch: ScratchOptions,
 }
@@ -141,10 +154,12 @@ impl Params {
       output: self.output_file,
       threads: self.threads.map(usize::from),
       timing: self.timing,
+      keep_invalid: self.keep_invalid,
       write: WriteSettings {
         variant: self.variant,
         spz_version: self.spz_version,
         sog_version: self.sog_version,
+        spz_level: self.spz_level,
         ksplat_level: self.ksplat_level,
         normals: !self.no_normals,
       },

@@ -4,6 +4,9 @@ const fileLabel = document.getElementById('file-label');
 const fileNameSpan = document.getElementById('file-name');
 const sourceFormat = document.getElementById('source-format');
 const targetFormat = document.getElementById('target-format');
+const spzLevel = document.getElementById('spz-level');
+const spzLevelGroup = document.getElementById('spz-level-group');
+const keepInvalid = document.getElementById('keep-invalid');
 const convertBtn = document.getElementById('convert-btn');
 const status = document.getElementById('status');
 const downloadContainer = document.getElementById('download-link-container');
@@ -13,6 +16,13 @@ let selectedFile = null;
 
 // Create a worker to handle the conversion in the background
 const worker = new Worker('worker.js', { type: 'module' });
+
+// The compression level only matters for SPZ v2 and v3 (v4 uses zstd)
+function updateOptions() {
+  spzLevelGroup.hidden = !['spz_v2', 'spz_v3'].includes(targetFormat.value);
+}
+targetFormat.addEventListener('change', updateOptions);
+updateOptions();
 
 function updateFileDisplay(file) {
   if (file) {
@@ -79,7 +89,9 @@ convertBtn.addEventListener('click', async () => {
     worker.postMessage({
       inputData,
       srcFmt,
-      tgtFmt
+      tgtFmt,
+      spzLevel: Number(spzLevel.value),
+      keepInvalid: keepInvalid.checked
     }, [inputData.buffer]);
   };
 

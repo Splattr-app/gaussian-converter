@@ -166,8 +166,24 @@ pub fn nearest(codebook: &[f32], v: f32) -> u8 {
 
 // ------------------------------------------------------------------ vector palette
 
+/// Squared distance. The sum runs in 8 separate lanes (always added in the same order, so the
+/// result does not depend on the machine) because a single running sum cannot be vectorised.
 fn dist2(a: &[f32], b: &[f32]) -> f32 {
-  a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum()
+  let (ca, cb) = (a.chunks_exact(8), b.chunks_exact(8));
+  let (ra, rb) = (ca.remainder(), cb.remainder());
+  let mut lanes = [0f32; 8];
+  for (x, y) in ca.zip(cb) {
+    for i in 0..8 {
+      let t = x[i] - y[i];
+      lanes[i] += t * t;
+    }
+  }
+  let mut sum = ((lanes[0] + lanes[4]) + (lanes[1] + lanes[5]))
+    + ((lanes[2] + lanes[6]) + (lanes[3] + lanes[7]));
+  for (x, y) in ra.iter().zip(rb) {
+    sum += (x - y) * (x - y);
+  }
+  sum
 }
 
 fn nearest_of(v: &[f32], centroids: &[f32], d: usize) -> usize {

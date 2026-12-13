@@ -233,6 +233,45 @@ impl StreamExporter for PlyCompressedExporter {
     let mut block = SplatBlock::new(degree);
     let mut out: Vec<u8> = Vec::new();
 
+    // A chunk's bounds only depend on its own splats, so up to this many splats each chunk is
+    // loaded once and packed straight away. The file lists the bounds of all chunks first, then
+    // all vertices, then all SH, so the packed parts wait in memory (about 60 bytes a splat).
+    // Larger scenes load every chunk once per part instead.
+    const ONE_LOAD_MAX_SPLATS: usize = 16_000_000;
+    if n <= ONE_LOAD_MAX_SPLATS {
+      let per_channel = n_rest / 3;
+      let mut vertices: Vec<u8> = Vec::with_capacity(n * 16);
+      let mut sh: Vec<u8> = Vec::with_capacity(if has_sh { n * n_rest } else { 0 });
+      for c in 0..num_chunks {
+        load(&mut block, c)?;
+        let b = chunk_bounds(&block);
+        b.iter()
+          .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+        for s in block.iter() {
+          for v in [
+            pack_position(s, &b),
+            pack_rotation(s.rotation()),
+            pack_scale(s, &b),
+            pack_color(s, &b),
+          ] {
+            vertices.extend_from_slice(&v.to_le_bytes());
+          }
+          if has_sh {
+            let rest = s.sh_rest();
+            for ch in 0..3 {
+              for k in 0..per_channel {
+                sh.push(quantize_sh(rest[k * 3 + ch]));
+              }
+            }
+          }
+        }
+      }
+      writer.write_all(&out).map_err(werr)?;
+      writer.write_all(&vertices).map_err(werr)?;
+      writer.write_all(&sh).map_err(werr)?;
+      return writer.flush().map_err(werr);
+    }
+
     // Pass A: chunk bounds.
     let mut bounds: Vec<[f32; 18]> = Vec::with_capacity(num_chunks);
     for c in 0..num_chunks {

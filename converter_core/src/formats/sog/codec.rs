@@ -49,28 +49,62 @@ pub fn decode(bytes: &[u8], max_pixels: u64) -> Result<Image, ConversionError> {
       "lossy WebP images are not allowed in SOG: they would corrupt the data",
     ));
   }
-  dec.set_memory_limit(max_pixels as usize * 8 + (1 << 20));
-  let size = dec
-    .output_buffer_size()
-    .ok_or_else(|| serr("image is too large"))?;
-  let mut buf = vec![0u8; size];
-  dec
-    .read_image(&mut buf)
-    .map_err(|e| serr(format!("cannot decode WebP image: {e}")))?;
-  let rgba = if dec.has_alpha() {
-    buf
-  } else {
-    let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-    for px in buf.chunks_exact(3) {
-      out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+  // The headers above are checked, so only the pixels are left. libwebp decodes them much
+  // faster than the pure-Rust decoder, which stays for WebAssembly.
+  #[cfg(not(target_arch = "wasm32"))]
+  let rgba = decode_pixels_libwebp(bytes, width, height)?;
+  #[cfg(target_arch = "wasm32")]
+  let rgba = {
+    dec.set_memory_limit(max_pixels as usize * 8 + (1 << 20));
+    let size = dec
+      .output_buffer_size()
+      .ok_or_else(|| serr("image is too large"))?;
+    let mut buf = vec![0u8; size];
+    dec
+      .read_image(&mut buf)
+      .map_err(|e| serr(format!("cannot decode WebP image: {e}")))?;
+    if dec.has_alpha() {
+      buf
+    } else {
+      let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+      for px in buf.chunks_exact(3) {
+        out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+      }
+      out
     }
-    out
   };
   Ok(Image {
     width,
     height,
     rgba,
   })
+}
+
+/// Decode to RGBA with libwebp. `width` and `height` come from the already validated header, and
+/// libwebp itself rejects an image whose real size does not fit the buffer.
+#[cfg(not(target_arch = "wasm32"))]
+fn decode_pixels_libwebp(
+  bytes: &[u8],
+  width: u32,
+  height: u32,
+) -> Result<Vec<u8>, ConversionError> {
+  let stride = width as usize * 4;
+  let mut out = vec![0u8; stride * height as usize];
+  // SAFETY: `bytes` and `out` are valid for the lengths given, and libwebp writes at most
+  // `out.len()` bytes with rows `stride` apart.
+  let ok = unsafe {
+    libwebp_sys::WebPDecodeRGBAInto(
+      bytes.as_ptr(),
+      bytes.len(),
+      out.as_mut_ptr(),
+      out.len(),
+      stride as i32,
+    )
+  };
+  if ok.is_null() {
+    return Err(serr("cannot decode WebP image"));
+  }
+  Ok(out)
 }
 
 /// Encode as lossless WebP.

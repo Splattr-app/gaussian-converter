@@ -1,21 +1,37 @@
 use wasm_bindgen::prelude::*;
 
-use converter_core::{ConversionError, Format, export, import, scratch::MemScratch};
+use converter_core::{
+  ConversionError, ExportOptions, Format, export_with, import, scratch::MemScratch,
+};
 
+/// Convert `input_data` from `source_format` to `target_format` (names like `ply`, `spz_v3`).
+///
+/// `spz_level` (1 to 9, default 5) is the gzip effort of SPZ v2 and v3 output. Splats with NaN or
+/// infinite values are dropped unless `keep_invalid` is true. Both can be left out.
 #[wasm_bindgen]
 pub fn convert(
   input_data: &[u8],
   source_format: &str,
   target_format: &str,
+  spz_level: Option<u32>,
+  keep_invalid: Option<bool>,
 ) -> Result<Vec<u8>, JsValue> {
-  run_conversion(input_data, source_format, target_format)
-    .map_err(|err| JsValue::from_str(&err.to_string()))
+  run_conversion(
+    input_data,
+    source_format,
+    target_format,
+    spz_level,
+    keep_invalid.unwrap_or(false),
+  )
+  .map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
 fn run_conversion(
   input_data: &[u8],
   source_format: &str,
   target_format: &str,
+  spz_level: Option<u32>,
+  keep_invalid: bool,
 ) -> Result<Vec<u8>, ConversionError> {
   let source: Format = source_format.parse()?;
   let target: Format = target_format.parse()?;
@@ -27,13 +43,20 @@ fn run_conversion(
   const MAX_SCRATCH: u64 = 3 << 29; // 1.5 GiB
   const MAX_OUTPUT: usize = 3 << 29; // 1.5 GiB
   let scratch = Box::new(MemScratch::with_max_size(MAX_SCRATCH));
-  let scene = import(input_data, source, Some(scratch))?;
+  let mut scene = import(input_data, source, Some(scratch))?;
+  if !keep_invalid {
+    scene.remove_invalid()?;
+  }
 
   let mut writer = BoundedVec {
     buf: Vec::new(),
     max: MAX_OUTPUT,
   };
-  export(&scene, &mut writer, target)?;
+  let mut options = ExportOptions::default();
+  if let Some(level) = spz_level {
+    options.spz_level = level;
+  }
+  export_with(&scene, &mut writer, target, &options)?;
   Ok(writer.buf)
 }
 

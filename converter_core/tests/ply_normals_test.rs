@@ -47,7 +47,10 @@ fn normals_are_written_by_default_and_can_be_left_out() {
       &src,
       &mut without,
       format,
-      &ExportOptions { ply_normals: false },
+      &ExportOptions {
+        ply_normals: false,
+        ..ExportOptions::default()
+      },
     )
     .unwrap();
     let h = header(&without);

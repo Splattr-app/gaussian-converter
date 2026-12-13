@@ -272,6 +272,53 @@ impl<S: ScratchBuffer> SplatStore<S> {
     Ok(())
   }
 
+  /// Remove the splats that cannot be drawn: a NaN anywhere, or a position, scale, rotation or
+  /// SH value that is infinite. An infinite opacity stays, since it is only a fully opaque splat.
+  /// Returns how many were removed. A store without any is only read, never rewritten.
+  pub fn remove_invalid(&mut self) -> Result<u64, ConversionError> {
+    use crate::record::SplatRef;
+    fn valid(s: SplatRef<'_>) -> bool {
+      let finite = |v: &[f32]| v.iter().all(|x| x.is_finite());
+      finite(&s.position())
+        && finite(&s.scale())
+        && finite(&s.rotation())
+        && finite(&s.sh_dc())
+        && finite(s.sh_rest())
+        && !s.opacity().is_nan()
+    }
+    self.flush()?;
+    let total = self.flushed;
+    let chunk = batch_len(self.sh_degree);
+    let mut block = SplatBlock::new(self.sh_degree);
+    let mut kept = SplatBlock::new(self.sh_degree);
+    let (mut read, mut write) = (0u64, 0u64);
+    while read < total {
+      let n = ((total - read) as usize).min(chunk);
+      self.read_range(read, n, &mut block)?;
+      kept.clear();
+      block
+        .iter()
+        .filter(|s| valid(*s))
+        .for_each(|s| kept.push(s));
+      // Once something was dropped, later splats move down to close the gap. They are already
+      // in memory, so writing over the part they came from is safe.
+      if (write != read || kept.len() != n) && !kept.is_empty() {
+        self.write_range(write, &kept)?;
+      }
+      write += kept.len() as u64;
+      read += n as u64;
+    }
+    if write == total {
+      return Ok(0);
+    }
+    self
+      .scratch
+      .set_len(write * self.stride as u64)
+      .map_err(map_err)?;
+    self.flushed = write;
+    Ok(total - write)
+  }
+
   /// Flush and give back the scratch buffer.
   pub fn into_scratch(mut self) -> Result<S, ConversionError> {
     self.flush()?;
@@ -434,5 +481,50 @@ mod tests {
     }
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+  #[test]
+  fn remove_invalid_closes_the_gaps_and_leaves_clean_stores_alone() {
+    for degree in [0u32, 3] {
+      let n = WRITE_BATCH * 2 + 17;
+      let bad = [0usize, 5, WRITE_BATCH - 1, WRITE_BATCH, n - 1];
+      let mut store = SplatStore::new(MemScratch::new(), degree);
+      let mut clean = SplatStore::new(MemScratch::new(), degree);
+      for i in 0..n {
+        let mut s = splat(i, degree);
+        clean.append(&s).unwrap();
+        if bad.contains(&i) {
+          s[i % 3] = f32::NAN; // position
+        }
+        store.append(&s).unwrap();
+      }
+      assert_eq!(clean.remove_invalid().unwrap(), 0);
+      assert_eq!(clean.len(), n as u64);
+      assert_eq!(store.remove_invalid().unwrap(), bad.len() as u64);
+      assert_eq!(store.len(), (n - bad.len()) as u64);
+      let mut seen = 0usize;
+      let mut expect = (0..n).filter(|i| !bad.contains(i));
+      store
+        .for_each_chunk(1000, |c| {
+          c.iter().for_each(|s| {
+            assert_eq!(s.0, &splat(expect.next().unwrap(), degree)[..]);
+            seen += 1;
+          });
+          Ok(())
+        })
+        .unwrap();
+      assert_eq!(seen, n - bad.len());
+    }
+  }
+
+  #[test]
+  fn an_infinite_opacity_is_kept() {
+    let mut store = SplatStore::new(MemScratch::new(), 0);
+    let mut s = splat(1, 0);
+    s[crate::record::OPACITY] = f32::INFINITY;
+    store.append(&s).unwrap();
+    s[crate::record::OPACITY] = f32::NAN;
+    store.append(&s).unwrap();
+    assert_eq!(store.remove_invalid().unwrap(), 1);
+    assert_eq!(store.len(), 1);
   }
 }

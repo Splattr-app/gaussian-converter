@@ -121,6 +121,15 @@ body {
   color: var(--subtle-text-color);
 }
 
+/* the hidden attribute alone loses to display: flex above */
+.select-group[hidden] {
+  display: none;
+}
+
+.select-group input[type="checkbox"] {
+  margin-right: 0.4rem;
+}
+
 select {
   width: 100%;
   font-size: 1rem;

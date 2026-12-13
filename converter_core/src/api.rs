@@ -54,7 +54,7 @@ pub enum Format {
   /// KSPLAT compression level 2: level 1 with 8-bit SH.
   Ksplat2,
   /// Binary glTF (`.glb`) with the `KHR_gaussian_splatting` extension. The splats are rotated
-  /// 180 degrees about X between the 3DGS frame (Y down) and glTF (Y up); SH is kept up to
+  /// 180 degrees about Z between the 3DGS frame (Y down) and glTF (Y up); SH is kept up to
   /// degree 3.
   Glb,
 }
@@ -125,6 +125,12 @@ impl SplatScene {
   pub fn sh_degree(&self) -> u32 {
     self.store.sh_degree()
   }
+  /// Remove the splats that cannot be drawn: a NaN anywhere, or an infinite position, scale,
+  /// rotation or SH value. An infinite opacity is kept (it is a fully opaque splat). Returns how
+  /// many splats were removed; nothing is rewritten when there are none.
+  pub fn remove_invalid(&mut self) -> Result<u64, ConversionError> {
+    self.store.remove_invalid()
+  }
   /// Low-level access to the underlying store.
   pub fn store(&self) -> &SplatStore<Box<dyn ScratchBuffer>> {
     &self.store
@@ -165,11 +171,16 @@ pub struct ExportOptions {
   /// always zero, and old tools that read fixed-layout records may expect them; most viewers do
   /// not, and leaving them out makes the file 12 bytes per splat smaller. Default `true`.
   pub ply_normals: bool,
+  /// SPZ v2 and v3: gzip effort from 1 (fastest) to 9 (smallest file). Ignored for v4. Default 5.
+  pub spz_level: u32,
 }
 
 impl Default for ExportOptions {
   fn default() -> Self {
-    Self { ply_normals: true }
+    Self {
+      ply_normals: true,
+      spz_level: crate::formats::spz::DEFAULT_GZIP_LEVEL,
+    }
   }
 }
 
@@ -200,9 +211,9 @@ pub fn export_with<W: std::io::Write>(
       format: "SPZ".to_string(),
       message: "SPZ output needs an explicit version: use spz_v2, spz_v3 or spz_v4".to_string(),
     }),
-    Format::SpzV2 => SpzV2Exporter::export_splats(s, writer),
-    Format::SpzV3 => SpzV3Exporter::export_splats(s, writer),
-    Format::SpzV4 => SpzV4Exporter::export_splats(s, writer),
+    Format::SpzV2 => SpzV2Exporter::export_with_level(s, writer, options.spz_level),
+    Format::SpzV3 => SpzV3Exporter::export_with_level(s, writer, options.spz_level),
+    Format::SpzV4 => SpzV4Exporter::export_with_level(s, writer, options.spz_level),
     Format::Sog | Format::SogV3 => SogV3Exporter::export_splats(s, writer),
     Format::SogV2 => SogV2Exporter::export_splats(s, writer),
     Format::Ksplat => Ksplat0Exporter::export_splats(s, writer),
