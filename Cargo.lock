@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "gs-flux"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "clap",
  "converter_core",
@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "gs-flux-desktop"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "converter_core",
  "dirs-next",
@@ -5034,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "wasm"
-version = "0.1.4"
+version = "1.0.0"
 dependencies = [
  "converter_core",
  "js-sys",
