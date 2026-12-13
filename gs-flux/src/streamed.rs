@@ -1,8 +1,8 @@
 //! Streamed SOG (LOD) output: one input file per LOD level, written as a `lod-meta.json` folder.
 
 use crate::scratch::{ScratchOptions, make_scratch};
-use converter_core::formats::sog::Effort;
 use converter_core::formats::sog::streamed::{LodPreset, StreamedOptions};
+use converter_core::formats::sog::{Effort, timing};
 use converter_core::{ConversionError, Format, SplatScene, export_streamed_sog, import};
 use std::fs::File;
 use std::io::BufReader;
@@ -23,6 +23,7 @@ pub struct StreamedParams {
   pub min: Option<usize>,
   pub files: Option<usize>,
   pub effort: Option<String>,
+  pub palette_ratio: Option<usize>,
 }
 
 pub fn effort_of(s: &str) -> Effort {
@@ -73,6 +74,7 @@ fn options(sp: &StreamedParams, sog_version: &str) -> Result<StreamedOptions, Co
   if let Some(e) = &sp.effort {
     opts.effort = effort_of(e);
   }
+  opts.palette_ratio = sp.palette_ratio;
   Ok(opts)
 }
 
@@ -90,6 +92,7 @@ pub fn convert_to_streamed(
     "streamed SOG: preset {}, chunk count {}, extent {}, min {}, file count {}",
     sp.preset, opts.chunk_count, opts.chunk_extent, opts.chunk_min, opts.file_count
   );
+  let load_start = std::time::Instant::now();
   let mut scenes = vec![(0u32, load(source, scratch)?)];
   for (level, path) in &sp.lod_inputs {
     scenes.push((*level, load(path, scratch)?));
@@ -99,6 +102,7 @@ pub fn convert_to_streamed(
     .as_deref()
     .map(|p| load(p, scratch))
     .transpose()?;
+  timing::add("loading (wall)", load_start.elapsed());
   let refs: Vec<(u32, &SplatScene)> = scenes.iter().map(|(l, s)| (*l, s)).collect();
   let dir = Path::new(output)
     .parent()

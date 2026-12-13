@@ -82,6 +82,57 @@ pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Conversio
       message: format!("image size {width}x{height} is not supported by WebP"),
     });
   }
+  encode_pixels(width, height, rgba)
+}
+
+/// libwebp: lossless, `exact` (so RGB under zero alpha survives, the channels hold data), and the
+/// default search effort.
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_pixels(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ConversionError> {
+  use libwebp_sys as w;
+  let fail = |m: String| ConversionError::WriteError {
+    format: "SOG".to_string(),
+    message: format!("cannot encode WebP image: {m}"),
+  };
+  // SAFETY: the config and picture are initialised by libwebp before use, `rgba` outlives the
+  // import (it is copied into the picture), and the writer owns its memory until cleared below.
+  unsafe {
+    let mut config = w::WebPConfig::new().map_err(|_| fail("libwebp version mismatch".into()))?;
+    config.lossless = 1;
+    config.quality = 50.0; // lossless: this is the search effort; 100 costs ~4x the time for 0.4% less
+    config.method = 4;
+    config.exact = 1;
+    if w::WebPValidateConfig(&config) == 0 {
+      return Err(fail("invalid encoder settings".into()));
+    }
+    let mut pic = w::WebPPicture::new().map_err(|_| fail("libwebp version mismatch".into()))?;
+    pic.use_argb = 1;
+    pic.width = width as i32;
+    pic.height = height as i32;
+    if w::WebPPictureImportRGBA(&mut pic, rgba.as_ptr(), (width * 4) as i32) == 0 {
+      w::WebPPictureFree(&mut pic);
+      return Err(fail("out of memory".into()));
+    }
+    let mut writer = std::mem::zeroed::<w::WebPMemoryWriter>();
+    w::WebPMemoryWriterInit(&mut writer);
+    pic.writer = Some(w::WebPMemoryWrite);
+    pic.custom_ptr = (&mut writer as *mut w::WebPMemoryWriter).cast();
+    let ok = w::WebPEncode(&config, &mut pic);
+    let err = pic.error_code;
+    w::WebPPictureFree(&mut pic);
+    if ok == 0 {
+      w::WebPMemoryWriterClear(&mut writer);
+      return Err(fail(format!("libwebp error {err:?}")));
+    }
+    let out = std::slice::from_raw_parts(writer.mem, writer.size).to_vec();
+    w::WebPMemoryWriterClear(&mut writer);
+    Ok(out)
+  }
+}
+
+/// The pure-Rust encoder (WebAssembly build): valid lossless WebP, but larger than libwebp's.
+#[cfg(target_arch = "wasm32")]
+fn encode_pixels(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ConversionError> {
   let mut out = Vec::new();
   image_webp::WebPEncoder::new(&mut out)
     .encode(rgba, width, height, image_webp::ColorType::Rgba8)

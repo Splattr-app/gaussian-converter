@@ -229,6 +229,7 @@ fn write_scene(
       &SogOptions {
         version,
         effort: effort_of(sog_effort),
+        palette_ratio: None,
         sort: true,
         progress,
       },

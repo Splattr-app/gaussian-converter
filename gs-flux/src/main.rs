@@ -36,6 +36,7 @@ fn main() {
   let job = args::Params::parse().into_job();
   converter_core::set_thread_limit(job.threads);
 
+  let show_timing = job.timing;
   let start = Instant::now();
   let spinner = spinner();
 
@@ -47,6 +48,12 @@ fn main() {
       let message = format!("✔ Done in {:.2}s", start.elapsed().as_secs_f32());
       spinner.set_style(ProgressStyle::default_spinner().template("{msg}").unwrap());
       spinner.finish_with_message(message);
+      if show_timing {
+        eprintln!("Time per stage (summed over all threads unless marked wall):");
+        for (stage, d) in converter_core::formats::sog::timing::take() {
+          eprintln!("  {stage:<18} {:>8.2}s", d.as_secs_f32());
+        }
+      }
     }
     Err(e) => {
       spinner.abandon_with_message("✖ Conversion failed");

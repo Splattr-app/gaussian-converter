@@ -27,6 +27,8 @@ pub struct SogOptions {
   pub version: u32,
   /// Effort spent fitting the SH palette.
   pub effort: Effort,
+  /// One SH palette entry per this many splats (replaces the effort's default of 16, 8 or 4).
+  pub palette_ratio: Option<usize>,
   /// Reorder the splats along a Morton curve (the normal case). Streamed SOG turns this off
   /// because it has already ordered each run of splats itself.
   pub sort: bool,
@@ -39,6 +41,7 @@ impl Default for SogOptions {
     Self {
       version: 3,
       effort: Effort::Balanced,
+      palette_ratio: None,
       sort: true,
       progress: None,
     }
@@ -280,8 +283,10 @@ pub fn export_sog<S: ScratchBuffer>(
     let mut shn_json = serde_json::Value::Null;
     if has_sh {
       report(0.42, "Fitting the SH palette");
-      let max_entries = opts.effort.palette_size(n as usize);
-      let palette = Palette::fit(&sample, d, max_entries, opts.effort);
+      let max_entries = opts.effort.palette_size(n as usize, opts.palette_ratio);
+      let palette = super::timing::time("sh palette fit", || {
+        Palette::fit(&sample, d, max_entries, opts.effort)
+      });
       drop(sample);
       let entries = palette.entries();
       let m = palette.len();
@@ -304,7 +309,8 @@ pub fn export_sog<S: ScratchBuffer>(
           }
         }
       }
-      let bytes = codec::encode(cw as u32, ch as u32, &cimg)?;
+      let bytes =
+        super::timing::time("webp encode", || codec::encode(cw as u32, ch as u32, &cimg))?;
       sink.write(&name("shN_centroids.webp")?, &bytes)?;
       drop(cimg);
 
@@ -316,7 +322,7 @@ pub fn export_sog<S: ScratchBuffer>(
       let mut labels: Vec<u32> = Vec::new();
       let mut flush = |rows: &mut Vec<f32>, at: &mut Vec<usize>, img: &mut [u8]| {
         labels.resize(at.len(), 0);
-        palette.label(rows, &mut labels);
+        super::timing::time("sh labelling", || palette.label(rows, &mut labels));
         for (p, l) in at.iter().zip(&labels) {
           put_px(
             img,
@@ -407,13 +413,18 @@ impl<'scope, 'env> Pipe<'scope, 'env> {
     img: Vec<u8>,
   ) -> Result<(), ConversionError> {
     if self.cap <= 1 {
-      return sink.write(file, &codec::encode(self.w, self.h, &img)?);
+      return sink.write(
+        file,
+        &super::timing::time("webp encode", || codec::encode(self.w, self.h, &img))?,
+      );
     }
     while self.pending.len() >= self.cap {
       self.finish_one(sink)?;
     }
     let (w, h) = (self.w, self.h);
-    let handle = self.scope.spawn(move || codec::encode(w, h, &img));
+    let handle = self
+      .scope
+      .spawn(move || super::timing::time("webp encode", || codec::encode(w, h, &img)));
     self.pending.push_back((file.to_string(), handle));
     Ok(())
   }

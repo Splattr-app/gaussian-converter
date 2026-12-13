@@ -82,6 +82,15 @@ pub struct Params {
   #[arg(long, value_parser = ["fast", "balanced", "quality"])]
   sog_effort: Option<String>,
 
+  /// Streamed SOG output: one SH palette entry per N splats in each chunk (replaces the
+  /// effort's default of 16, 8 or 4). Larger N = smaller files
+  #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+  sog_palette_ratio: Option<u32>,
+
+  /// Print where the time went (per stage) when the conversion finishes
+  #[arg(long)]
+  timing: bool,
+
   /// Worker threads for the heavy steps (SOG export, LOD building). Default: all cores, up to 16
   #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
   threads: Option<u16>,
@@ -119,6 +128,7 @@ pub struct Job {
   pub source: String,
   pub output: String,
   pub threads: Option<usize>,
+  pub timing: bool,
   pub write: WriteSettings,
   pub streamed: StreamedParams,
   pub scratch: ScratchOptions,
@@ -130,6 +140,7 @@ impl Params {
       source: self.source_file,
       output: self.output_file,
       threads: self.threads.map(usize::from),
+      timing: self.timing,
       write: WriteSettings {
         variant: self.variant,
         spz_version: self.spz_version,
@@ -148,6 +159,7 @@ impl Params {
         min: self.lod_chunk_min,
         files: self.lod_file_count,
         effort: self.sog_effort,
+        palette_ratio: self.sog_palette_ratio.map(|v| v as usize),
       },
       scratch: ScratchOptions {
         memory: self.scratch == "memory",

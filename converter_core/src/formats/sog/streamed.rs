@@ -236,6 +236,8 @@ pub struct StreamedOptions {
   pub file_count: usize,
   /// SH palette effort inside each chunk.
   pub effort: Effort,
+  /// One SH palette entry per this many splats (replaces the effort's default).
+  pub palette_ratio: Option<usize>,
   /// SOG version of the chunks (2 or 3).
   pub sog_version: u32,
   /// Called as the export advances.
@@ -258,6 +260,7 @@ impl StreamedOptions {
       chunk_min,
       file_count,
       effort,
+      palette_ratio: None,
       sog_version: 3,
       progress: None,
     }
@@ -400,6 +403,7 @@ fn run_jobs(
   let sog = |progress| SogOptions {
     version: opts.sog_version,
     effort: opts.effort,
+    palette_ratio: opts.palette_ratio,
     sort: false,
     progress,
   };
@@ -517,6 +521,7 @@ pub fn export_streamed<S: ScratchBuffer, E: ScratchBuffer>(
     )
   };
   report(0.0, "Planning the chunks");
+  let plan_start = std::time::Instant::now();
 
   // Level 0 positions define the tree.
   let base = levels[0].1;
@@ -566,6 +571,7 @@ pub fn export_streamed<S: ScratchBuffer, E: ScratchBuffer>(
   }
   drop(p0);
 
+  super::timing::add("planning (wall)", plan_start.elapsed());
   report(0.05, "Writing chunks");
   // Chunk files: per level, leaves in tree order, runs ordered along a Morton curve.
   let mut written = Written {
@@ -712,6 +718,7 @@ pub fn export_streamed<S: ScratchBuffer, E: ScratchBuffer>(
         &SogOptions {
           version: opts.sog_version,
           effort: opts.effort,
+          palette_ratio: opts.palette_ratio,
           sort: true,
           progress: opts.progress.as_ref().map(|p| {
             let (start, span) = share(written_splats, env.len());

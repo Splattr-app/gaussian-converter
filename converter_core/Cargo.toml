@@ -10,3 +10,8 @@ image-webp = "0.2"
 ruzstd = "0.9"
 serde_json = "1"
 thiserror = { workspace = true}
+
+# The reference libwebp encodes the SOG images much smaller than the pure-Rust encoder (up to 3x
+# for the smooth position images). It is C, so it is left out of the WebAssembly build.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libwebp-sys = "0.14"

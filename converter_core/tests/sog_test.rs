@@ -143,6 +143,7 @@ fn folder_form_without_a_zip() {
     &SogOptions {
       version: 3,
       effort: Effort::Fast,
+      palette_ratio: None,
       sort: true,
       progress: None,
     },
@@ -184,6 +185,7 @@ fn hostile_bundles_fail_cleanly() {
     &SogOptions {
       version: 2,
       effort: Effort::Fast,
+      palette_ratio: None,
       sort: true,
       progress: None,
     },

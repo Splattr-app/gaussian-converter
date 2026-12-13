@@ -46,15 +46,46 @@ pub enum Effort {
   Quality,
 }
 
+/// Accumulated time per export stage, for finding where a conversion spends its time. Stage times
+/// are summed over all worker threads (CPU time), except where a stage name says "wall".
+pub mod timing {
+  use std::sync::Mutex;
+  use std::time::{Duration, Instant};
+
+  static STAGES: Mutex<Vec<(&'static str, Duration)>> = Mutex::new(Vec::new());
+
+  pub fn add(stage: &'static str, d: Duration) {
+    let mut v = STAGES.lock().unwrap_or_else(|e| e.into_inner());
+    match v.iter_mut().find(|(n, _)| *n == stage) {
+      Some((_, t)) => *t += d,
+      None => v.push((stage, d)),
+    }
+  }
+
+  /// Run `f` and add its duration to `stage`.
+  pub fn time<T>(stage: &'static str, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let r = f();
+    add(stage, t.elapsed());
+    r
+  }
+
+  /// All stages so far, in first-use order; clears them.
+  pub fn take() -> Vec<(&'static str, Duration)> {
+    std::mem::take(&mut *STAGES.lock().unwrap_or_else(|e| e.into_inner()))
+  }
+}
+
 impl Effort {
-  /// Palette entries for a set of `n` splats: one per 16, 8 or 4 splats, at most 65,536. A palette
+  /// Palette entries for a set of `n` splats: one per `ratio` splats, or by default one per 16, 8
+  /// or 4 depending on the effort; at most 65,536. A palette
   /// as big as the scene would cost far more to fit than it saves in quality.
-  pub(crate) fn palette_size(self, n: usize) -> usize {
-    let per = match self {
+  pub(crate) fn palette_size(self, n: usize, ratio: Option<usize>) -> usize {
+    let per = ratio.filter(|r| *r > 0).unwrap_or(match self {
       Effort::Fast => 16,
       Effort::Balanced => 8,
       Effort::Quality => 4,
-    };
+    });
     (n / per).clamp(1, 65536)
   }
 
@@ -106,6 +137,7 @@ impl<const VERSION: u32> StreamExporter for SogExporter<VERSION> {
       &export::SogOptions {
         version: VERSION,
         effort: Effort::default(),
+        palette_ratio: None,
         sort: true,
         progress: None,
       },
