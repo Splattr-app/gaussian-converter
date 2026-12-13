@@ -1,0 +1,4 @@
+# Windows: link the C runtime statically, so the exes run on PCs without the
+# "Microsoft Visual C++ Redistributable" (otherwise: VCRUNTIME140.dll / VCRUNTIME140_1.dll not found).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
