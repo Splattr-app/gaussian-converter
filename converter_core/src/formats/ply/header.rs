@@ -84,7 +84,11 @@ impl ScalarType {
       ($t:ty, $n:expr) => {{
         let mut a = [0u8; $n];
         a.copy_from_slice(&b[..$n]);
-        if big_endian { <$t>::from_be_bytes(a) } else { <$t>::from_le_bytes(a) }
+        if big_endian {
+          <$t>::from_be_bytes(a)
+        } else {
+          <$t>::from_le_bytes(a)
+        }
       }};
     }
     Some(match self {
@@ -223,18 +227,23 @@ pub fn parse_header<R: BufRead>(r: &mut R) -> Result<PlyHeader, ConversionError>
 }
 
 /// Write the standard 3DGS vertex header for a store of `count` splats with `sh_degree`.
+/// `normals` adds the `nx ny nz` columns of the original 3DGS files (always zero).
 pub fn write_vertex_header<W: std::io::Write>(
   w: &mut W,
   format: &str,
   count: u64,
   sh_degree: u32,
+  normals: bool,
 ) -> std::io::Result<()> {
   writeln!(w, "ply")?;
   writeln!(w, "format {format} 1.0")?;
   writeln!(w, "element vertex {count}")?;
-  for p in [
-    "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2",
-  ] {
+  let first: &[&str] = if normals {
+    &["x", "y", "z", "nx", "ny", "nz"]
+  } else {
+    &["x", "y", "z"]
+  };
+  for p in first.iter().chain(&["f_dc_0", "f_dc_1", "f_dc_2"]) {
     writeln!(w, "property float {p}")?;
   }
   for i in 0..crate::record::sh_rest_len(sh_degree) {

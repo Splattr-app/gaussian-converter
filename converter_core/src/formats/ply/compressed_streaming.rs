@@ -2,24 +2,32 @@
 //! Chunk bounds (small) are held in RAM; vertices and SH go straight into the store.
 
 use super::header::{Element, PlyFormat, PlyHeader, ScalarType};
-use super::streaming::skip_element;
+use super::importer::skip_element;
 use crate::ConversionError;
-use crate::record::{SH_REST, SplatBlock, exact_sh_degree_for_rest_len, sh_rest_len};
+use crate::record::{
+  MAX_PACKED_SH_DEGREE, SH_REST, SplatBlock, batch_len, exact_sh_degree_for_rest_len, sh_rest_len,
+};
 use crate::scratch::ScratchBuffer;
 use crate::store::SplatStore;
 use std::io::{BufRead, Read};
 
 const CHUNK_SIZE: usize = 256;
-const BATCH: usize = 4096;
 const SH_C0: f32 = 0.28209479177387814;
 
 fn cerr(message: impl Into<String>) -> ConversionError {
-  ConversionError::ParseError { format: "PLY (Compressed)".to_string(), message: message.into() }
+  ConversionError::ParseError {
+    format: "PLY (Compressed)".to_string(),
+    message: message.into(),
+  }
 }
 
 /// Unpacks an 11-10-11 bit value (x in MSB) into normalized [0,1] floats.
 fn unpack_111011(v: u32) -> (f32, f32, f32) {
-  (((v >> 21) & 0x7FF) as f32 / 2047.0, ((v >> 11) & 0x3FF) as f32 / 1023.0, (v & 0x7FF) as f32 / 2047.0)
+  (
+    ((v >> 21) & 0x7FF) as f32 / 2047.0,
+    ((v >> 11) & 0x3FF) as f32 / 1023.0,
+    (v & 0x7FF) as f32 / 2047.0,
+  )
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -31,7 +39,10 @@ fn prop_layout(e: &Element) -> Result<(Vec<usize>, usize), ConversionError> {
   let mut stride = 0;
   for p in &e.properties {
     if p.list_count.is_some() {
-      return Err(cerr(format!("list property '{}' in element '{}' is not supported", p.name, e.name)));
+      return Err(cerr(format!(
+        "list property '{}' in element '{}' is not supported",
+        p.name, e.name
+      )));
     }
     offs.push(stride);
     stride += p.ty.size();
@@ -51,7 +62,13 @@ fn truncated(what: &str) -> ConversionError {
 }
 
 fn read_exact<R: Read>(r: &mut R, buf: &mut [u8], what: &str) -> Result<(), ConversionError> {
-  r.read_exact(buf).map_err(|e| if e.kind() == std::io::ErrorKind::UnexpectedEof { truncated(what) } else { e.into() })
+  r.read_exact(buf).map_err(|e| {
+    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+      truncated(what)
+    } else {
+      e.into()
+    }
+  })
 }
 
 pub(crate) fn import_compressed<R: BufRead, S: ScratchBuffer>(
@@ -64,8 +81,16 @@ pub(crate) fn import_compressed<R: BufRead, S: ScratchBuffer>(
   }
   let be = header.format == PlyFormat::BinaryBigEndian;
 
-  let ci = header.elements.iter().position(|e| e.name == "chunk").unwrap();
-  let vi = header.elements.iter().position(|e| e.name == "vertex").ok_or_else(|| cerr("missing 'vertex' element"))?;
+  let ci = header
+    .elements
+    .iter()
+    .position(|e| e.name == "chunk")
+    .unwrap();
+  let vi = header
+    .elements
+    .iter()
+    .position(|e| e.name == "vertex")
+    .ok_or_else(|| cerr("missing 'vertex' element"))?;
   if ci > vi {
     return Err(cerr("'chunk' element must come before 'vertex'"));
   }
@@ -84,18 +109,54 @@ pub(crate) fn import_compressed<R: BufRead, S: ScratchBuffer>(
         return Err(cerr("sh properties must be uchar"));
       }
     }
-    if e.properties.len() != e.properties.iter().filter(|p| p.name.starts_with("f_rest_")).count() {
+    if e.properties.len()
+      != e
+        .properties
+        .iter()
+        .filter(|p| p.name.starts_with("f_rest_"))
+        .count()
+    {
       return Err(cerr("sh element may only contain f_rest_* properties"));
     }
     sh_degree = exact_sh_degree_for_rest_len(e.properties.len()).ok_or_else(|| {
-      cerr(format!("{} sh properties is not a valid SH coefficient count", e.properties.len()))
+      cerr(format!(
+        "{} sh properties is not a valid SH coefficient count",
+        e.properties.len()
+      ))
     })?;
+    if sh_degree > MAX_PACKED_SH_DEGREE {
+      return Err(cerr(format!(
+        "SH degree {sh_degree} is not supported (compressed PLY stores at most degree {MAX_PACKED_SH_DEGREE})"
+      )));
+    }
+    if e.count != header.elements[vi].count {
+      return Err(cerr(format!(
+        "'sh' has {} rows but 'vertex' has {}",
+        e.count, header.elements[vi].count
+      )));
+    }
   }
 
   // Chunk bounds.
   const CHUNK_PROPS: [&str; 18] = [
-    "min_x", "min_y", "min_z", "max_x", "max_y", "max_z", "min_scale_x", "min_scale_y", "min_scale_z", "max_scale_x",
-    "max_scale_y", "max_scale_z", "min_r", "min_g", "min_b", "max_r", "max_g", "max_b",
+    "min_x",
+    "min_y",
+    "min_z",
+    "max_x",
+    "max_y",
+    "max_z",
+    "min_scale_x",
+    "min_scale_y",
+    "min_scale_z",
+    "max_scale_x",
+    "max_scale_y",
+    "max_scale_z",
+    "min_r",
+    "min_g",
+    "min_b",
+    "max_r",
+    "max_g",
+    "max_b",
   ];
   let mut chunks: Vec<[f32; 18]> = Vec::new();
   let mut store: Option<SplatStore<S>> = Some(SplatStore::new(scratch, sh_degree));
@@ -130,15 +191,20 @@ pub(crate) fn import_compressed<R: BufRead, S: ScratchBuffer>(
         }
         Ok((offs[i], e.properties[i].ty))
       };
-      let (pp, rp, sp, cp) = (col("packed_position")?, col("packed_rotation")?, col("packed_scale")?, col("packed_color")?);
+      let (pp, rp, sp, cp) = (
+        col("packed_position")?,
+        col("packed_rotation")?,
+        col("packed_scale")?,
+        col("packed_color")?,
+      );
       let u = |rec: &[u8], (o, t): (usize, ScalarType)| t.decode_u32(&rec[o..], be).unwrap();
 
       let st = store.as_mut().unwrap();
       let mut block = SplatBlock::new(sh_degree);
-      let mut buf = vec![0u8; BATCH * stride.max(1)];
+      let mut buf = vec![0u8; batch_len(sh_degree) * stride.max(1)];
       let mut done = 0u64;
       while done < e.count {
-        let n = (e.count - done).min(BATCH as u64) as usize;
+        let n = (e.count - done).min(batch_len(sh_degree) as u64) as usize;
         read_exact(r, &mut buf[..n * stride], "vertices")?;
         block.clear();
         for (j, rec) in buf[..n * stride].chunks_exact(stride.max(1)).enumerate() {
@@ -195,16 +261,21 @@ pub(crate) fn import_compressed<R: BufRead, S: ScratchBuffer>(
       let st = store.as_mut().unwrap();
       let (_, stride) = prop_layout(e)?;
       if e.count != vertex_count {
-        return Err(cerr(format!("'sh' has {} rows but 'vertex' has {vertex_count}", e.count)));
+        return Err(cerr(format!(
+          "'sh' has {} rows but 'vertex' has {vertex_count}",
+          e.count
+        )));
       }
       // Rows are f_rest_0..n-1 in file order; match them to indices by name.
-      let order: Vec<usize> = (0..e.properties.len()).map(|i| find(e, &format!("f_rest_{i}"))).collect::<Result<_, _>>()?;
+      let order: Vec<usize> = (0..e.properties.len())
+        .map(|i| find(e, &format!("f_rest_{i}")))
+        .collect::<Result<_, _>>()?;
       let per_channel = e.properties.len() / 3;
       let mut block = SplatBlock::new(sh_degree);
-      let mut buf = vec![0u8; BATCH * stride.max(1)];
+      let mut buf = vec![0u8; batch_len(sh_degree) * stride.max(1)];
       let mut done = 0u64;
       while done < e.count {
-        let n = (e.count - done).min(BATCH as u64) as usize;
+        let n = (e.count - done).min(batch_len(sh_degree) as u64) as usize;
         read_exact(r, &mut buf[..n * stride], "sh data")?;
         st.flush()?;
         st.read_range(done, n, &mut block)?;

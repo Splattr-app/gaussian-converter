@@ -1,0 +1,95 @@
+name: CI (tests, lint, WASM check)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch/PR cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The real-file tests convert ~160 MB of splats and take minutes in debug, so tests run
+  # optimised, but keep debug assertions and overflow checks on to still catch those bugs.
+  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+  CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Unix and Windows use different file scratch code paths (pread/pwrite vs seek_read/seek_write).
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true # converter_core/test_data/garden.ksplat is stored in Git LFS
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: test
+
+      # The desktop crate is left out: it needs the Tauri system libraries and is already
+      # built by build-binaries.yml.
+      - name: Run tests
+        # Unit, integration and doc tests (including the real files in converter_core/test_data).
+        run: cargo test --release --workspace --exclude gs-flux-desktop
+
+  lint:
+    name: Format and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: lint
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      # Fails only on clippy's correctness and suspicious lints; style suggestions stay warnings.
+      - name: Clippy
+        run: >-
+          cargo clippy --workspace --exclude gs-flux-desktop --all-targets --
+          -D clippy::correctness -D clippy::suspicious
+
+  wasm:
+    name: WASM build check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable, wasm32 target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+
+      # Catches code that only compiles on desktop platforms (e.g. OS-specific file APIs).
+      - name: Check the WASM crate
+        run: cargo check -p wasm --target wasm32-unknown-unknown

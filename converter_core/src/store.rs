@@ -2,15 +2,19 @@
 //! living in a [`ScratchBuffer`]. Replaces the old in-memory `Scene`.
 
 use crate::ConversionError;
-use crate::record::{SplatBlock, splat_floats, splat_size};
+use crate::record::{SplatBlock, batch_len, splat_floats, splat_size};
 use crate::scratch::ScratchBuffer;
 use std::io;
 
-/// Splats buffered in RAM before being flushed to the scratch buffer.
+/// Upper bound on splats buffered in RAM before a flush (see [`batch_len`]).
+#[cfg(test)]
 const WRITE_BATCH: usize = 4096;
 
 fn map_err(e: io::Error) -> ConversionError {
-  if e.kind() == io::ErrorKind::StorageFull {
+  if matches!(
+    e.kind(),
+    io::ErrorKind::StorageFull | io::ErrorKind::OutOfMemory
+  ) {
     ConversionError::ScratchFull(e.to_string())
   } else {
     ConversionError::Io(e)
@@ -18,7 +22,10 @@ fn map_err(e: io::Error) -> ConversionError {
 }
 
 fn out_of_range() -> ConversionError {
-  ConversionError::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "splat index out of range"))
+  ConversionError::Io(io::Error::new(
+    io::ErrorKind::UnexpectedEof,
+    "splat index out of range",
+  ))
 }
 
 pub struct SplatStore<S: ScratchBuffer> {
@@ -30,6 +37,8 @@ pub struct SplatStore<S: ScratchBuffer> {
   flushed: u64,
   /// Serialised splats not yet flushed.
   pending: Vec<u8>,
+  /// Reused by [`SplatStore::update_range`].
+  io_buf: Vec<u8>,
 }
 
 impl<S: ScratchBuffer> SplatStore<S> {
@@ -38,7 +47,14 @@ impl<S: ScratchBuffer> SplatStore<S> {
   pub fn new(scratch: S, sh_degree: u32) -> Self {
     debug_assert!(scratch.is_empty());
     let stride = splat_size(sh_degree);
-    Self { scratch, sh_degree, stride, flushed: 0, pending: Vec::with_capacity(WRITE_BATCH * stride) }
+    Self {
+      scratch,
+      sh_degree,
+      stride,
+      flushed: 0,
+      pending: Vec::with_capacity(batch_len(sh_degree) * stride),
+      io_buf: Vec::new(),
+    }
   }
 
   pub fn len(&self) -> u64 {
@@ -54,12 +70,17 @@ impl<S: ScratchBuffer> SplatStore<S> {
 
   /// Append one splat given as `splat_floats(sh_degree)` floats (see [`crate::record`]).
   pub fn append(&mut self, splat: &[f32]) -> Result<(), ConversionError> {
-    assert_eq!(splat.len(), splat_floats(self.sh_degree), "splat has the wrong size for SH degree");
-    self.pending.reserve(self.stride);
-    for v in splat {
-      self.pending.extend_from_slice(&v.to_le_bytes());
+    assert_eq!(
+      splat.len(),
+      splat_floats(self.sh_degree),
+      "splat has the wrong size for SH degree"
+    );
+    let start = self.pending.len();
+    self.pending.resize(start + self.stride, 0);
+    for (dst, v) in self.pending[start..].chunks_exact_mut(4).zip(splat) {
+      dst.copy_from_slice(&v.to_le_bytes());
     }
-    if self.pending.len() >= WRITE_BATCH * self.stride {
+    if self.pending.len() >= batch_len(self.sh_degree) * self.stride {
       self.flush()?;
     }
     Ok(())
@@ -67,8 +88,17 @@ impl<S: ScratchBuffer> SplatStore<S> {
 
   /// Append every splat of `block` (must have the store's SH degree).
   pub fn append_block(&mut self, block: &SplatBlock) -> Result<(), ConversionError> {
-    assert_eq!(block.sh_degree(), self.sh_degree, "block SH degree differs from store");
-    block.iter().try_for_each(|s| self.append(s.0))
+    assert_eq!(
+      block.sh_degree(),
+      self.sh_degree,
+      "block SH degree differs from store"
+    );
+    // Serialise the whole block in one go, then flush once if the buffer is full.
+    block.write_le(&mut self.pending);
+    if self.pending.len() >= batch_len(self.sh_degree) * self.stride {
+      self.flush()?;
+    }
+    Ok(())
   }
 
   /// Write buffered splats to the scratch buffer.
@@ -77,7 +107,10 @@ impl<S: ScratchBuffer> SplatStore<S> {
       return Ok(());
     }
     let off = self.flushed * self.stride as u64;
-    self.scratch.set_len(off + self.pending.len() as u64).map_err(map_err)?;
+    self
+      .scratch
+      .set_len(off + self.pending.len() as u64)
+      .map_err(map_err)?;
     self.scratch.write_at(off, &self.pending).map_err(map_err)?;
     self.flushed += (self.pending.len() / self.stride) as u64;
     self.pending.clear();
@@ -85,8 +118,17 @@ impl<S: ScratchBuffer> SplatStore<S> {
   }
 
   /// Read `count` splats starting at `start` into `out` (replacing its contents).
-  pub fn read_range(&self, start: u64, count: usize, out: &mut SplatBlock) -> Result<(), ConversionError> {
-    assert_eq!(out.sh_degree(), self.sh_degree, "block SH degree differs from store");
+  pub fn read_range(
+    &self,
+    start: u64,
+    count: usize,
+    out: &mut SplatBlock,
+  ) -> Result<(), ConversionError> {
+    assert_eq!(
+      out.sh_degree(),
+      self.sh_degree,
+      "block SH degree differs from store"
+    );
     let end = start.checked_add(count as u64).ok_or_else(out_of_range)?;
     if end > self.len() {
       return Err(out_of_range());
@@ -95,12 +137,16 @@ impl<S: ScratchBuffer> SplatStore<S> {
     let mut done = 0usize; // splats served from the scratch buffer
     if start < self.flushed {
       done = (self.flushed.min(end) - start) as usize;
-      self.scratch.read_at(start * self.stride as u64, &mut bytes[..done * self.stride]).map_err(map_err)?;
+      self
+        .scratch
+        .read_at(start * self.stride as u64, &mut bytes[..done * self.stride])
+        .map_err(map_err)?;
     }
     if done < count {
       // Tail still in the write buffer.
       let from = ((start + done as u64 - self.flushed) as usize) * self.stride;
-      bytes[done * self.stride..].copy_from_slice(&self.pending[from..from + (count - done) * self.stride]);
+      bytes[done * self.stride..]
+        .copy_from_slice(&self.pending[from..from + (count - done) * self.stride]);
     }
     out.read_le(&bytes);
     Ok(())
@@ -109,7 +155,11 @@ impl<S: ScratchBuffer> SplatStore<S> {
   /// Overwrite `block.len()` existing splats starting at `start` (used by importers whose
   /// source stores fields in separate sections).
   pub fn write_range(&mut self, start: u64, block: &SplatBlock) -> Result<(), ConversionError> {
-    assert_eq!(block.sh_degree(), self.sh_degree, "block SH degree differs from store");
+    assert_eq!(
+      block.sh_degree(),
+      self.sh_degree,
+      "block SH degree differs from store"
+    );
     let count = block.len();
     let end = start.checked_add(count as u64).ok_or_else(out_of_range)?;
     if end > self.len() {
@@ -120,13 +170,82 @@ impl<S: ScratchBuffer> SplatStore<S> {
     let mut done = 0usize;
     if start < self.flushed {
       done = (self.flushed.min(end) - start) as usize;
-      self.scratch.write_at(start * self.stride as u64, &bytes[..done * self.stride]).map_err(map_err)?;
+      self
+        .scratch
+        .write_at(start * self.stride as u64, &bytes[..done * self.stride])
+        .map_err(map_err)?;
     }
     if done < count {
       let from = ((start + done as u64 - self.flushed) as usize) * self.stride;
       let rest = &bytes[done * self.stride..];
       self.pending[from..from + rest.len()].copy_from_slice(rest);
     }
+    Ok(())
+  }
+
+  /// Patch `count` existing splats starting at `start` in place. `f(i, bytes)` gets the raw
+  /// little-endian bytes of splat `start + i` (see [`crate::record`] for the layout) and may
+  /// change any of them. Cheaper than `read_range` + `write_range`: no float conversion and
+  /// the I/O buffer is reused. Used by importers whose source stores each field in its own
+  /// section.
+  pub fn update_range(
+    &mut self,
+    start: u64,
+    count: usize,
+    mut f: impl FnMut(usize, &mut [u8]),
+  ) -> Result<(), ConversionError> {
+    let end = start.checked_add(count as u64).ok_or_else(out_of_range)?;
+    if end > self.len() {
+      return Err(out_of_range());
+    }
+    let stride = self.stride;
+    let mut bytes = std::mem::take(&mut self.io_buf);
+    bytes.clear();
+    bytes.resize(count * stride, 0);
+
+    let in_scratch = if start < self.flushed {
+      (self.flushed.min(end) - start) as usize
+    } else {
+      0
+    };
+    let tail_from =
+      ((start + in_scratch as u64 - self.flushed.min(start + in_scratch as u64)) as usize) * stride;
+    if in_scratch > 0 {
+      self
+        .scratch
+        .read_at(start * stride as u64, &mut bytes[..in_scratch * stride])
+        .map_err(map_err)?;
+    }
+    if in_scratch < count {
+      let from = if start >= self.flushed {
+        ((start - self.flushed) as usize) * stride
+      } else {
+        tail_from
+      };
+      bytes[in_scratch * stride..]
+        .copy_from_slice(&self.pending[from..from + (count - in_scratch) * stride]);
+    }
+
+    for (i, rec) in bytes.chunks_exact_mut(stride).enumerate() {
+      f(i, rec);
+    }
+
+    if in_scratch > 0 {
+      self
+        .scratch
+        .write_at(start * stride as u64, &bytes[..in_scratch * stride])
+        .map_err(map_err)?;
+    }
+    if in_scratch < count {
+      let from = if start >= self.flushed {
+        ((start - self.flushed) as usize) * stride
+      } else {
+        tail_from
+      };
+      self.pending[from..from + (count - in_scratch) * stride]
+        .copy_from_slice(&bytes[in_scratch * stride..]);
+    }
+    self.io_buf = bytes;
     Ok(())
   }
 
@@ -167,7 +286,9 @@ mod tests {
 
   /// Distinct values for every float so any misplacement is caught.
   fn splat(i: usize, degree: u32) -> Vec<f32> {
-    (0..splat_floats(degree)).map(|k| (i * 1000 + k) as f32).collect()
+    (0..splat_floats(degree))
+      .map(|k| (i * 1000 + k) as f32)
+      .collect()
   }
 
   fn exercise<S: ScratchBuffer>(s: S, degree: u32) {
@@ -182,7 +303,9 @@ mod tests {
     assert_eq!(b.get(0).0, &splat(0, degree)[..]);
     store.get(n as u64 - 1, &mut b).unwrap(); // from pending
     assert_eq!(b.get(0).0, &splat(n - 1, degree)[..]);
-    store.read_range(WRITE_BATCH as u64 * 2 - 50, 60, &mut b).unwrap(); // spans scratch + pending
+    store
+      .read_range(WRITE_BATCH as u64 * 2 - 50, 60, &mut b)
+      .unwrap(); // spans scratch + pending
     assert_eq!(b.len(), 60);
     for k in 0..60 {
       assert_eq!(b.get(k).0, &splat(WRITE_BATCH * 2 - 50 + k, degree)[..]);
@@ -224,17 +347,52 @@ mod tests {
       store.append(&splat(i, degree)).unwrap();
     }
     let mut b = SplatBlock::new(degree);
-    store.read_range(WRITE_BATCH as u64 - 10, 20, &mut b).unwrap(); // spans the boundary
+    store
+      .read_range(WRITE_BATCH as u64 - 10, 20, &mut b)
+      .unwrap(); // spans the boundary
     for k in 0..b.len() {
       b.get_mut(k).set_opacity(-1.0 * k as f32);
     }
     store.write_range(WRITE_BATCH as u64 - 10, &b).unwrap();
     let mut c = SplatBlock::new(degree);
-    store.read_range(WRITE_BATCH as u64 - 10, 20, &mut c).unwrap();
+    store
+      .read_range(WRITE_BATCH as u64 - 10, 20, &mut c)
+      .unwrap();
     assert_eq!(c.as_floats(), b.as_floats());
     store.get(0, &mut c).unwrap(); // neighbours untouched
     assert_eq!(c.get(0).0, &splat(0, degree)[..]);
     assert!(store.write_range(n as u64 - 5, &b).is_err());
+  }
+
+  #[test]
+  fn update_range_patches_in_place() {
+    let degree = 1;
+    let n = WRITE_BATCH + 50;
+    let mut store = SplatStore::new(MemScratch::new(), degree);
+    for i in 0..n {
+      store.append(&splat(i, degree)).unwrap();
+    }
+    // spans the flushed/pending boundary, and also covers a range fully in pending
+    for (start, count) in [
+      (WRITE_BATCH as u64 - 10, 20usize),
+      (WRITE_BATCH as u64 + 5, 30),
+      (0, 7),
+    ] {
+      store
+        .update_range(start, count, |i, rec| {
+          // overwrite the first float (position.x) with start + i
+          rec[..4].copy_from_slice(&((start + i as u64) as f32 + 0.5).to_le_bytes());
+        })
+        .unwrap();
+      let mut b = SplatBlock::new(degree);
+      store.read_range(start, count, &mut b).unwrap();
+      for k in 0..count {
+        assert_eq!(b.get(k).position()[0], (start + k as u64) as f32 + 0.5);
+        // untouched floats keep their value
+        assert_eq!(b.get(k).0[1], splat(start as usize + k, degree)[1]);
+      }
+    }
+    assert!(store.update_range(n as u64 - 5, 10, |_, _| {}).is_err());
   }
 
   #[test]
@@ -268,7 +426,11 @@ mod tests {
     std::fs::create_dir_all(&dir).unwrap();
     {
       let _s = FileScratch::temp_in(&dir).unwrap();
-      assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+      // Unix unlinks immediately; other platforms delete on drop.
+      assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        if cfg!(unix) { 0 } else { 1 }
+      );
     }
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();

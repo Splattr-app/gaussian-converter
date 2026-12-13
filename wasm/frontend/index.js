@@ -104,6 +104,13 @@ worker.onmessage = (e) => {
       "binary_ply": "ply",
       "compressed_ply": "compressed.ply",
       "spz_v2": "spz",
+      "spz_v3": "spz",
+      "spz_v4": "spz",
+      "sog_v2": "sog",
+      "sog_v3": "sog",
+      "ksplat_0": "ksplat",
+      "ksplat_1": "ksplat",
+      "ksplat_2": "ksplat",
       "csv": "csv"
     }
 

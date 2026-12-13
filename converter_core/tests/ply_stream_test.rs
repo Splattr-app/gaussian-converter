@@ -7,7 +7,9 @@ use converter_core::{ConversionError, StreamExporter, StreamImporter};
 fn make_store(degree: u32, n: usize) -> SplatStore<MemScratch> {
   let mut st = SplatStore::new(MemScratch::new(), degree);
   for i in 0..n {
-    let s: Vec<f32> = (0..splat_floats(degree)).map(|k| (i * 7919 + k) as f32 * 0.25 - 100.0).collect();
+    let s: Vec<f32> = (0..splat_floats(degree))
+      .map(|k| (i * 7919 + k) as f32 * 0.25 - 100.0)
+      .collect();
     st.append(&s).unwrap();
   }
   st
@@ -15,7 +17,9 @@ fn make_store(degree: u32, n: usize) -> SplatStore<MemScratch> {
 
 fn all(store: &SplatStore<impl converter_core::scratch::ScratchBuffer>) -> Vec<f32> {
   let mut v = Vec::new();
-  store.for_each_chunk(500, |b| Ok(v.extend_from_slice(b.as_floats()))).unwrap();
+  store
+    .for_each_chunk(500, |b| Ok(v.extend_from_slice(b.as_floats())))
+    .unwrap();
   v
 }
 
@@ -102,7 +106,9 @@ fn non_float_types_missing_props_and_leading_element() {
 #[test]
 fn errors_are_reported() {
   assert!(read(b"not a ply file\n").is_err());
-  assert!(read(b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\n").is_err()); // no end_header
+  assert!(
+    read(b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\n").is_err()
+  ); // no end_header
 
   // truncated body
   let src = make_store(0, 10);
@@ -138,6 +144,31 @@ fn sh_channel_order_matches_3dgs_convention() {
   let mut b = SplatBlock::new(1);
   st.get(0, &mut b).unwrap();
   // coefficient-major: [k0R k0G k0B, k1R k1G k1B, k2R k2G k2B]
-  assert_eq!(b.get(0).sh_rest(), &[0.0, 3.0, 6.0, 1.0, 4.0, 7.0, 2.0, 5.0, 8.0]);
+  assert_eq!(
+    b.get(0).sh_rest(),
+    &[0.0, 3.0, 6.0, 1.0, 4.0, 7.0, 2.0, 5.0, 8.0]
+  );
   assert_eq!(b.get(0).sh_rest().len(), sh_rest_len(1));
+}
+
+#[test]
+fn hostile_counts_fail_fast() {
+  // element count * row size overflows u64
+  let h = b"ply\nformat binary_little_endian 1.0\nelement junk 18446744073709551615\nproperty double a\nelement vertex 1\nproperty float x\nend_header\n";
+  assert!(read(h).is_err());
+  // vertex with no properties and an enormous count must not spin forever
+  let h =
+    b"ply\nformat binary_little_endian 1.0\nelement vertex 18446744073709551615\nend_header\n";
+  let t = std::time::Instant::now();
+  assert!(read(h).is_err());
+  assert!(t.elapsed().as_secs() < 1);
+}
+
+#[test]
+fn mem_scratch_reports_impossible_sizes() {
+  use converter_core::scratch::ScratchBuffer;
+  let mut m = MemScratch::new();
+  let e = m.set_len(u64::MAX).unwrap_err();
+  assert_eq!(e.kind(), std::io::ErrorKind::OutOfMemory);
+  assert_eq!(m.len(), 0);
 }

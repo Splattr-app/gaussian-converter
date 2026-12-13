@@ -1,7 +1,7 @@
 # Gaussian splatting converter
 This is a library to perform gaussian splatting conversions, written in Rust for maximum performance and safety, it serves as the core conversion engine for the [Splattr](https://splattr.app) ecosystem.
 
-Version 2.0 is built to use **very little RAM**: splats are streamed through a **scratch buffer** that you choose (memory, a file on disk, or anything you implement), instead of being loaded into one giant in-memory structure.
+Version 1.0 is built to use **very little RAM**: splats are streamed through a **scratch buffer** that you choose (memory, a file on disk, or anything you implement), instead of being loaded into one giant in-memory structure.
 
 ## How to use
 Add the library to your `Cargo.toml`:
@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   // `None` = keep the splats in memory
   let scene = import(reader, Format::Ply, None)?;
-  export(&scene, writer, Format::Spz)?;
+  export(&scene, writer, Format::SpzV3)?;
   Ok(())
 }
 ```
@@ -74,9 +74,9 @@ Measured on a 99 MB PLY with 400,946 splats (SH degree 3), release build:
 
 | | Peak RAM | Time |
 | :--- | ---: | ---: |
-| 1.x: PLY → compressed PLY | 3,666 MB | 10.6 s |
-| 2.0: PLY → compressed PLY, in-memory scratch | 102 MB | 0.6 s |
-| 2.0: PLY → compressed PLY, file scratch | 12 MB | 1.2 s |
+| 0.x: PLY → compressed PLY | 3,666 MB | 10.6 s |
+| 1.0: PLY → compressed PLY, in-memory scratch | 102 MB | 0.6 s |
+| 1.0: PLY → compressed PLY, file scratch | 12 MB | 1.2 s |
 
 With a file scratch buffer the RAM use stays roughly flat no matter how big the scene is. The compressed PLY exporter additionally keeps 16 bytes per splat in RAM for its spatial sort.
 
@@ -131,20 +131,34 @@ flowchart TD
 
 | Format | Extension | Read Support | Write Support | Notes |
 | :--- | :---: | :---: | :---: | :--- |
-| **PLY** | `.ply` | ✅ | ✅ | `binary` (default), `ascii` and `compressed` variants on write; binary little/big endian, ASCII and compressed detected automatically on read. Any SH degree, any numeric property type. |
+| **PLY** | `.ply` | ✅ | ✅ | `binary` (default), `ascii` and `compressed` variants on write; binary little/big endian, ASCII and compressed detected automatically on read. Any SH degree, any numeric property type. Written with the all-zero `nx ny nz` columns of the original 3DGS files; `export_with` and `ExportOptions { ply_normals: false }` leave them out (12 bytes less per splat). |
 | **Compressed PLY** | `.ply` | ✅ | ✅ | [Playcanvas compressed ply format](https://blog.playcanvas.com/compressing-gaussian-splats/). Any SH degree. |
-| **SOG** | `.ply` | ❌ | ❌ | Support is on the way. |
+| **SOG** | `.sog` | ✅ | ✅ | [PlayCanvas SOG](https://developer.playcanvas.com/user-manual/gaussian-splatting/formats/sog-v2/) bundle (a ZIP of lossless WebP images). Reads v2 and v3; writes `sog_v2` or `sog_v3` (plain `sog` = v3). Any SH degree up to 3 (v2) or 4 (v3) is kept as a palette; SH that is all zero is not stored. Not kept: `extras`, `comments`, `blind` data, opacity above 1. `model: "2dgs"` files are rejected. Reading holds the compressed bundle and one set of images in memory. |
+| **Streamed SOG** | `lod-meta.json` | ✅ | ✅ | Folder API only (`import_streamed_sog`, `export_streamed_sog`), not available on `import`/`export`. Reads one LOD level (0 = most detailed) plus the optional environment. Writing takes one scene per LOD level; **nothing is decimated**. Chunking is tuned with `StreamedOptions` / `LodPreset`. The index layout was written from the PlayCanvas page and has not been checked against files made by other tools. |
+| **KSPLAT** | `.ksplat` | ✅ | ✅ | The compact format of [GaussianSplats3D](https://github.com/mkkellogg/GaussianSplats3D). Reads every compression level (0 = 32-bit floats, 1 = 16-bit positions and half floats, 2 = also 8-bit SH). Writes `ksplat` (level 0, also `ksplat_0`), `ksplat_1` or `ksplat_2`. **The format holds SH up to degree 2**: higher bands are dropped on write. Colour and opacity are 8 bits, and scale 0 reads back as a tiny splat. Reads and writes one section; multi-section files are read in full. |
 | **SPLAT** | `.splat` | ✅ | ✅ | No SH data in this format (degree 0). |
-| **SPZ** | `.spz` | ✅ | ✅ | Reads v1 and v2, writes v2. SPZ v2 only supports SH up to degree 3, so higher degrees are truncated on export. v3 is not supported yet. |
+| **SPZ** | `.spz` | ✅ | ✅ | Reads v1 to v4 (`Format::Spz` detects the version). Writing always needs an explicit version: `spz_v2`, `spz_v3` or `spz_v4`; `Format::Spz` cannot be exported. v2 keeps SH up to degree 3, v3 and v4 up to degree 4. SH is written with 8 bits per value (the reference tool uses 4 or 5), so files are somewhat larger than the reference's. v4 uses a fast zstd encoder, again larger than the reference. The v4 coordinate-system extension is ignored (the data is kept in the frame it is stored in, as for v1 to v3). |
 | **CSV** | `.csv` | ✅ | ✅ | Useful for debugging or data analysis. Columns are matched by header name, in any order. Any SH degree. |
 
 The SH degree is detected from the number of `f_rest_*` properties/columns (it must be a valid count: 0, 9, 24, 45, 72, 105, ...).
 
-## Migrating from 1.x
-The 2.0 API replaces the old in-memory `Scene` with `import` / `export` and a scratch buffer. The old `Scene`, `GaussianSplat`, `Importer` and `Exporter` are still in the crate while the CLI, desktop and WASM apps are being moved over, but they load everything into RAM and **will be removed**. New code should use `import` and `export`.
+## Migrating from 0.x
+1.0 is a breaking release compared to the 0.x versions. The in-memory `Scene` / `GaussianSplat` types and the `Importer` / `Exporter` traits are **gone**; they loaded the whole file into RAM. Use `import` and `export` instead:
+
+```rust
+// 0.x
+let scene = PlyImporter::import(&mut reader)?;
+SpzV2Exporter::export(&scene, &mut writer)?;
+
+// 1.0
+let scene = import(reader, Format::Ply, None)?;
+export(&scene, writer, Format::SpzV2)?;
+```
 
 Notable behaviour changes:
+- `Format::Spz` can no longer be exported: SPZ output needs an explicit version (`SpzV2`, `SpzV3` or `SpzV4`). 0.x always wrote v2.
 - Exports use the real SH degree of the scene instead of always padding to degree 3, so files from low-degree sources are smaller.
-- PLY values of any numeric type (`double`, `uchar`, `int`, ...) are now read correctly; 1.x silently read non-float values as `0`.
+- PLY values of any numeric type (`double`, `uchar`, `int`, ...) are now read correctly; 0.x silently read non-float values as `0`.
 - Normals are not kept (they were always zero in practice); PLY and CSV exports write zeros for them.
 - CSV import matches columns by name instead of by position.
+- The `ply-rs`, `spz_rs`, `byteorder` and `rayon` dependencies are gone; `csv`, `flate2`, `thiserror`, `image-webp` (SOG images), `ruzstd` (SPZ v4) and `serde_json` (SOG metadata) remain. All are pure Rust.

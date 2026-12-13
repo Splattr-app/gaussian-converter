@@ -98,12 +98,28 @@ impl ScratchBuffer for MemScratch {
         return Err(full(max));
       }
     }
-    // Grow geometrically to avoid repeated reallocation.
-    let len = len as usize;
+    let oom = || {
+      io::Error::new(
+        io::ErrorKind::OutOfMemory,
+        format!("not enough memory for a {len} byte scratch buffer"),
+      )
+    };
+    // Sizes past the address space (e.g. > 4 GiB on wasm32) are an error, not a wrap-around.
+    let len = usize::try_from(len).map_err(|_| oom())?;
     if len > self.data.capacity() {
-      self
-        .data
-        .reserve(len.max(self.data.capacity() * 2) - self.data.len());
+      // Grow geometrically; fall back to the exact size, and report failure instead of aborting.
+      let mut target = len.max(self.data.capacity().saturating_mul(2));
+      if let Some(max) = self.max {
+        // never reserve beyond the limit (max <= usize::MAX here because len <= max)
+        target = target.min(max as usize);
+      }
+      let want = target - self.data.len();
+      if self.data.try_reserve(want).is_err() {
+        self
+          .data
+          .try_reserve(len - self.data.len())
+          .map_err(|_| oom())?;
+      }
     }
     self.data.resize(len, 0);
     Ok(())
@@ -153,7 +169,25 @@ fn write_all_at(f: &std::fs::File, mut buf: &[u8], mut off: u64) -> io::Result<(
 
 //* --- File-backed scratch buffer ---
 
-/// File-backed scratch buffer. A temporary one deletes its file on drop.
+#[cfg(not(any(unix, windows)))]
+fn unsupported() -> io::Error {
+  io::Error::new(
+    io::ErrorKind::Unsupported,
+    "file scratch buffers are not supported on this platform",
+  )
+}
+#[cfg(not(any(unix, windows)))]
+fn read_exact_at(_: &std::fs::File, _: &mut [u8], _: u64) -> io::Result<()> {
+  Err(unsupported())
+}
+#[cfg(not(any(unix, windows)))]
+fn write_all_at(_: &std::fs::File, _: &[u8], _: u64) -> io::Result<()> {
+  Err(unsupported())
+}
+
+/// File-backed scratch buffer. A temporary one never outlives the process: on Unix the file is
+/// unlinked as soon as it is opened (so even a crash or Ctrl-C leaves nothing behind); elsewhere
+/// it is deleted on drop.
 #[derive(Debug)]
 pub struct FileScratch {
   file: std::fs::File,
@@ -179,7 +213,7 @@ impl FileScratch {
     })
   }
 
-  /// Create a uniquely named scratch file inside `dir`, deleted when dropped.
+  /// Create a uniquely named scratch file inside `dir`. It is removed automatically (see the type docs).
   pub fn temp_in(dir: impl AsRef<Path>) -> io::Result<Self> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -199,11 +233,16 @@ impl FileScratch {
       .write(true)
       .create_new(true)
       .open(&path)?;
+    // The open handle keeps working after unlinking; the OS frees the space when it closes.
+    #[cfg(unix)]
+    let delete_on_drop = std::fs::remove_file(&path).is_err().then_some(path);
+    #[cfg(not(unix))]
+    let delete_on_drop = Some(path);
     Ok(Self {
       file,
       len: 0,
       max: None,
-      delete_on_drop: Some(path),
+      delete_on_drop,
     })
   }
 

@@ -13,8 +13,11 @@
     "windows": [
       {
         "title": "GS Flux Desktop",
-        "width": 800,
-        "height": 600,
+        "width": 1180,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
         "resizable": true,
         "fullscreen": false
       }

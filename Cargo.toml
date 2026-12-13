@@ -10,3 +10,12 @@ resolver = "2"
 # Shared deps here
 [workspace.dependencies]
 thiserror = "2.0.15"
+
+# `tauri dev` and `cargo run` build in debug mode, where the converter's number crunching is
+# 10 to 50 times slower. Optimise the dependencies and the converter even there; the app and
+# CLI crates themselves stay quick to compile.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.converter_core]
+opt-level = 3

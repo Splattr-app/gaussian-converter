@@ -1,136 +1,81 @@
-use converter_core::{
-  Exporter,
-  formats::ply::{PlyASCIIExporter, PlyImporter},
-};
-#[cfg(test)]
-use converter_core::{GaussianSplat, Importer, Scene};
-use std::io::Cursor; // In-memory reader
+use converter_core::formats::ply::PlyASCIIExporter;
+use converter_core::record::{SplatBlock, splat_floats};
+use converter_core::scratch::MemScratch;
+use converter_core::store::SplatStore;
+use converter_core::{Format, StreamExporter, import};
+use std::io::Cursor;
+
+/// Two splats, SH degree 3 (45 `f_rest_*`), no normals.
+fn sample_ply() -> String {
+  let mut h = String::from(
+    "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\n",
+  );
+  for i in 0..45 {
+    h += &format!("property float f_rest_{i}\n");
+  }
+  h += "property float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nend_header\n";
+  for v in 0..2 {
+    let mut row = vec![
+      format!("{}.5", v),
+      "0.25".into(),
+      "-1".into(),
+      "0.1".into(),
+      "0.2".into(),
+      "0.3".into(),
+    ];
+    row.extend((0..45).map(|k| format!("{}", k as f32 / 100.0)));
+    row.extend(["2.5", "-1", "-2", "-3", "1", "0", "0", "0"].map(String::from));
+    h += &row.join(" ");
+    h += "\n";
+  }
+  h
+}
 
 #[test]
 fn ply_importer_success() {
-  // Test ply import with no normal
-  const SAMPLE_PLY_DATA: &str = r#"ply
-format ascii 1.0
-element vertex 2
-property float x
-property float y
-property float z        
-property float f_dc_0
-property float f_dc_1
-property float f_dc_2
-property float f_rest_0         
-property float f_rest_1
-property float f_rest_2
-property float f_rest_3
-property float f_rest_4
-property float f_rest_5
-property float f_rest_6
-property float f_rest_7
-property float f_rest_8
-property float f_rest_9
-property float f_rest_10
-property float f_rest_11
-property float f_rest_12
-property float f_rest_13
-property float f_rest_14
-property float f_rest_15
-property float f_rest_16
-property float f_rest_17
-property float f_rest_18
-property float f_rest_19
-property float f_rest_20
-property float f_rest_21
-property float f_rest_22
-property float f_rest_23
-property float f_rest_24
-property float f_rest_25
-property float f_rest_26
-property float f_rest_27
-property float f_rest_28
-property float f_rest_29
-property float f_rest_30
-property float f_rest_31
-property float f_rest_32
-property float f_rest_33
-property float f_rest_34
-property float f_rest_35
-property float f_rest_36
-property float f_rest_37
-property float f_rest_38
-property float f_rest_39
-property float f_rest_40
-property float f_rest_41
-property float f_rest_42
-property float f_rest_43
-property float f_rest_44
-property float opacity
-property float scale_0
-property float scale_1
-property float scale_2
-property float rot_0
-property float rot_1
-property float rot_2
-property float rot_3
-end_header
--0.37904015 0.0016934633 0.0067018056 -2.0724692 -2.0561755 -2.1148913 0.01796955 0.037105832 0.26626846 -0.13593107 -0.0019182944 0.117212705 0.066411406 -0.07922326 0.1866683 -0.14814459 -0.12625426 -0.092399135 -0.01042401 0.03961014 0.011356966 0.01641241 0.028952168 0.26359588 -0.13751353 -0.0035359813 0.0924597 0.050215878 -0.07316286 0.16539887 -0.14700699 -0.10993294 -0.106098086 -0.027348816 0.049000986 0.010465037 0.030529652 0.035236355 0.2371268 -0.13656521 -0.00047623453 0.086775266 0.05186912 -0.07666206 0.17974722 -0.12158594 -0.09541294 -0.09566374 -0.016787965 0.023918556 0.00094769296 14.655018 -2.8385267 -4.059616 -9.483267 -1.0241892 -0.53246504 0.68165195 0.182208
--0.27332094 0.023124091 -0.33375475 -0.36709127 -0.43788102 -0.42018273 0.0057332683 0.05278704 0.24297205 -0.19215158 0.000015837346 0.017771488 -0.11089609 -0.06589045 0.081130214 0.008250793 0.007624493 -0.094845735 -0.15574777 0.020495798 -0.11981493 0.039251037 0.031223925 0.19802268 -0.20118569 -0.033441886 0.03213683 -0.10079756 -0.058582522 0.067221776 -0.0045770854 -0.03554812 -0.121091284 -0.14446107 0.008793312 -0.120233506 0.02750991 0.029116591 0.20882143 -0.22425015 -0.004233506 -0.01218978 -0.12682378 -0.043143056 0.08931449 0.048926592 0.020401904 -0.086050324 -0.114629254 0.018081024 -0.14749396 11.957442 -15.78881 -3.580685 -2.9721582 -0.9023066 0.43795106 0.25956437 -0.14243974
-"#;
+  let scene = import(Cursor::new(sample_ply()), Format::Ply, None).unwrap();
+  assert_eq!(scene.len(), 2, "Should parse exactly 2 splats");
+  assert_eq!(scene.sh_degree(), 3);
 
-  // Wrap the string data in a Cursor to make it behave like a file.
-  let mut reader = Cursor::new(SAMPLE_PLY_DATA.as_bytes());
-
-  let result = PlyImporter::import(&mut reader);
-
-  assert!(
-    result.is_ok(),
-    "Importer should successfully parse valid PLY data"
+  let mut b = SplatBlock::new(3);
+  scene.store().get(1, &mut b).unwrap();
+  let s = b.get(0);
+  assert_eq!(s.position(), [1.5, 0.25, -1.0]);
+  assert_eq!(s.sh_dc(), [0.1, 0.2, 0.3]);
+  assert_eq!(
+    (s.opacity(), s.scale(), s.rotation()),
+    (2.5, [-1.0, -2.0, -3.0], [1.0, 0.0, 0.0, 0.0])
   );
-
-  let scene = result.unwrap();
-  assert_eq!(scene.splats.len(), 2, "Should parse exactly 2 splats");
+  // f_rest_k is channel-major: R = 0..14, G = 15..29, B = 30..44 -> stored coefficient-major
+  assert_eq!(&s.sh_rest()[..6], &[0.0, 0.15, 0.30, 0.01, 0.16, 0.31]);
 }
 
 #[test]
 fn ply_importer_failure_on_bad_data() {
-  // 1. Create invalid data.
-  let bad_data = "this is not a ply file";
-
-  // 2. Create the reader.
-  let mut reader = Cursor::new(bad_data.as_bytes());
-
-  // 3. Call the function.
-  let result = PlyImporter::import(&mut reader);
-
-  // 4. Assert that the function correctly returned an error.
+  let result = import(Cursor::new("this is not a ply file"), Format::Ply, None);
   assert!(result.is_err(), "Importer should fail on invalid data");
 }
 
 #[test]
 fn test_ply_ascii_exporter_success() {
-  let scene = Scene {
-    splats: vec![GaussianSplat {
-      position: [1.0, 2.0, 3.0],
-      normal: [0.1, 0.2, 0.3],
-      spherical_harmonics_dc: [0.4, 0.5, 0.6],
-      spherical_harmonics_rest: vec![0.0; 45], // 45 zeros
-      opacity: 0.9,
-      scale: [0.01, 0.02, 0.03],
-      rotation: [0.9, 0.1, 0.2, 0.3],
-    }],
-  };
+  let mut store = SplatStore::new(MemScratch::new(), 3);
+  let mut s = vec![0.0f32; splat_floats(3)];
+  s[0..3].copy_from_slice(&[1.0, 2.0, 3.0]); // position
+  s[3..6].copy_from_slice(&[0.01, 0.02, 0.03]); // scale
+  s[6..10].copy_from_slice(&[0.9, 0.1, 0.2, 0.3]); // rotation
+  s[10] = 0.9; // opacity
+  s[11..14].copy_from_slice(&[0.4, 0.5, 0.6]); // dc
+  store.append(&s).unwrap();
 
-  let mut writer = Cursor::new(Vec::<u8>::new());
+  let mut out = Vec::new();
+  PlyASCIIExporter::export_splats(&store, &mut out).unwrap();
+  let text = String::from_utf8(out).expect("Output should be valid UTF-8");
 
-  let result = PlyASCIIExporter::export(&scene, &mut writer);
-  assert!(result.is_ok());
-
-  let output_bytes = writer.into_inner();
-  let output_string = String::from_utf8(output_bytes).expect("Output should be valid UTF-8");
-
-  assert!(output_string.contains("element vertex 1"));
-  assert!(output_string.contains("property float f_rest_44"));
-  assert!(output_string.contains("end_header"));
-  // Check the data line.
-  assert!(output_string.contains("1 2 3 0.1 0.2 0.3 0.4 0.5 0.6"));
-  assert!(output_string.contains("0.9 0.01 0.02 0.03 0.9 0.1 0.2 0.3"));
+  assert!(text.contains("element vertex 1"));
+  assert!(text.contains("property float f_rest_44"));
+  assert!(!text.contains("f_rest_45"));
+  assert!(text.contains("end_header"));
+  // position, zero normals, dc ... then opacity, scale, rotation
+  assert!(text.contains("1 2 3 0 0 0 0.4 0.5 0.6"));
+  assert!(text.contains("0.9 0.01 0.02 0.03 0.9 0.1 0.2 0.3"));
 }

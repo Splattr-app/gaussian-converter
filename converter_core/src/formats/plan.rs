@@ -1,7 +1,9 @@
 //! Maps source columns/properties (by name) to the destination splat layout.
 //! Shared by the PLY and CSV importers.
 
-use crate::record::{OPACITY, ROTATION, SCALE, SH_DC, SH_REST, exact_sh_degree_for_rest_len, splat_floats};
+use crate::record::{
+  OPACITY, ROTATION, SCALE, SH_DC, SH_REST, exact_sh_degree_for_rest_len, splat_floats,
+};
 use std::collections::HashMap;
 
 pub(crate) struct Plan {
@@ -20,11 +22,15 @@ pub(crate) fn build_plan(names: &[&str]) -> Result<Plan, String> {
   let n_rest = names.iter().filter(|n| n.starts_with("f_rest_")).count();
   for i in 0..n_rest {
     if !index.contains_key(format!("f_rest_{i}").as_str()) {
-      return Err(format!("f_rest_{i} is missing; SH coefficients must be contiguous"));
+      return Err(format!(
+        "f_rest_{i} is missing; SH coefficients must be contiguous"
+      ));
     }
   }
   let sh_degree = exact_sh_degree_for_rest_len(n_rest).ok_or_else(|| {
-    format!("{n_rest} f_rest_* columns is not a valid SH coefficient count (expected 3*((d+1)^2-1))")
+    format!(
+      "{n_rest} f_rest_* columns is not a valid SH coefficient count (expected 3*((d+1)^2-1))"
+    )
   })?;
 
   let total = splat_floats(sh_degree);
@@ -49,8 +55,14 @@ pub(crate) fn build_plan(names: &[&str]) -> Result<Plan, String> {
   let per_channel = n_rest / 3;
   for c in 0..3 {
     for k in 0..per_channel {
-      slots[SH_REST + k * 3 + c] = index.get(format!("f_rest_{}", c * per_channel + k).as_str()).copied();
+      slots[SH_REST + k * 3 + c] = index
+        .get(format!("f_rest_{}", c * per_channel + k).as_str())
+        .copied();
     }
   }
-  Ok(Plan { slots, template, sh_degree })
+  Ok(Plan {
+    slots,
+    template,
+    sh_degree,
+  })
 }

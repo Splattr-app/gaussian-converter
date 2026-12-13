@@ -35,6 +35,20 @@ pub const fn splat_size(degree: u32) -> usize {
   splat_floats(degree) * 4
 }
 
+/// How many splats to process per batch for `degree`: about 1 MiB of splat data, between 1
+/// and 4096. Sizing batches in bytes keeps memory bounded even for very high SH degrees.
+pub fn batch_len(degree: u32) -> usize {
+  ((1usize << 20) / splat_size(degree)).clamp(1, 4096)
+}
+
+/// Highest SH degree the SPZ and compressed PLY formats can store. Their importers reject
+/// anything higher (a lying header could otherwise inflate a tiny file into huge scratch use)
+/// and their exporters truncate to it.
+pub const MAX_PACKED_SH_DEGREE: u32 = 3;
+
+/// Highest SH degree SPZ can store (all versions).
+pub const MAX_SPZ_SH_DEGREE: u32 = 4;
+
 /// Smallest SH degree able to hold `rest_floats` rest values (e.g. 24 -> 2, 25 -> 3).
 /// Closed form, so there is no upper limit on the degree.
 pub fn sh_degree_for_rest_len(rest_floats: usize) -> u32 {
@@ -114,7 +128,11 @@ pub struct SplatBlock {
 
 impl SplatBlock {
   pub fn new(sh_degree: u32) -> Self {
-    Self { sh_degree, stride: splat_floats(sh_degree), data: Vec::new() }
+    Self {
+      sh_degree,
+      stride: splat_floats(sh_degree),
+      data: Vec::new(),
+    }
   }
   pub fn with_len(sh_degree: u32, len: usize) -> Self {
     let mut b = Self::new(sh_degree);
@@ -166,16 +184,20 @@ impl SplatBlock {
   }
   /// Append the little-endian serialisation of the whole block to `out`.
   pub fn write_le(&self, out: &mut Vec<u8>) {
-    out.reserve(self.data.len() * 4);
-    for v in &self.data {
-      out.extend_from_slice(&v.to_le_bytes());
+    let start = out.len();
+    out.resize(start + self.data.len() * 4, 0);
+    // Fixed-size chunk copies compile to plain memcpy on little-endian machines.
+    for (dst, v) in out[start..].chunks_exact_mut(4).zip(&self.data) {
+      dst.copy_from_slice(&v.to_le_bytes());
     }
   }
   /// Replace contents from little-endian bytes (length must be a multiple of the splat size).
   pub fn read_le(&mut self, bytes: &[u8]) {
     debug_assert_eq!(bytes.len() % (self.stride * 4), 0);
-    self.data.clear();
-    self.data.extend(bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())));
+    self.data.resize(bytes.len() / 4, 0.0);
+    for (v, src) in self.data.iter_mut().zip(bytes.chunks_exact(4)) {
+      *v = f32::from_le_bytes([src[0], src[1], src[2], src[3]]);
+    }
   }
 }
 
@@ -187,7 +209,10 @@ mod tests {
   fn sizes_for_any_degree() {
     assert_eq!([0, 1, 2, 3, 4, 5].map(sh_rest_len), [0, 9, 24, 45, 72, 105]);
     assert_eq!(sh_rest_len(10), 360);
-    assert_eq!([0, 1, 2, 3, 4, 5].map(splat_size), [56, 92, 152, 236, 344, 476]);
+    assert_eq!(
+      [0, 1, 2, 3, 4, 5].map(splat_size),
+      [56, 92, 152, 236, 344, 476]
+    );
     assert_eq!(sh_degree_for_rest_len(0), 0);
     assert_eq!(sh_degree_for_rest_len(24), 2);
     assert_eq!(sh_degree_for_rest_len(25), 3);
@@ -207,7 +232,10 @@ mod tests {
       s.set_position([1.0, -2.0, 3.5]);
       s.set_opacity(0.25);
       s.set_rotation([1.0, 0.0, 0.0, 0.0]);
-      s.sh_rest_mut().iter_mut().enumerate().for_each(|(k, v)| *v = k as f32 + 1.0);
+      s.sh_rest_mut()
+        .iter_mut()
+        .enumerate()
+        .for_each(|(k, v)| *v = k as f32 + 1.0);
       let mut bytes = Vec::new();
       b.write_le(&mut bytes);
       assert_eq!(bytes.len(), splat_size(d));

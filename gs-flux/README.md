@@ -30,6 +30,52 @@ gs-flux input.spz output.ply
 
 ### Advanced Options
 
+#### SPZ output needs a version
+
+SPZ output must say which version to write, there is no default: `--spz-version 2|3|4`. Reading detects the version by itself.
+
+```bash
+gs-flux scene.ply scene.spz --spz-version 4
+```
+
+#### SOG
+
+`.sog` files (PlayCanvas SOG bundle) can be read and written. `--sog-version 2|3` picks the version to write (default 3), `--sog-effort fast|balanced|quality` trades speed for a better spherical-harmonics palette.
+
+```bash
+gs-flux scene.ply scene.sog --sog-effort fast
+```
+
+#### PLY normals
+
+PLY output includes the all-zero `nx ny nz` columns of the original 3DGS files. `--no-normals` leaves them out, which makes the file 12 bytes smaller per splat. Most viewers don't need them; some old tools built for the original files may.
+
+```bash
+gs-flux scene.ksplat scene.ply --no-normals
+```
+
+#### KSPLAT
+
+`.ksplat` files (the GaussianSplats3D format) can be read and written. `--ksplat-level 0|1|2` picks the compression level to write (the format has levels 0, 1 and 2) (default 0: 32-bit floats; 1: 16-bit positions and half floats; 2: also 8-bit SH). KSPLAT stores SH up to degree 2, so higher bands are dropped when writing.
+
+```bash
+gs-flux scene.ply scene.ksplat --ksplat-level 1
+```
+
+#### Streamed SOG (LOD)
+
+Use a path ending in `lod-meta.json` as input or output. gs-flux never decimates: for output, the source file is LOD 0 (most detailed) and every other level is a file you provide.
+
+```bash
+# write: level 0 is the source, add more detailed-to-coarse levels yourself
+gs-flux full.ply out/lod-meta.json --lod-input 1=half.ply --lod-input 2=quarter.ply --env-input sky.ply
+
+# read one level (default 0), optionally without the environment
+gs-flux out/lod-meta.json level1.ply --lod 1 --no-env
+```
+
+The output folder must not exist or must be empty. `--lod-preset` picks a strategy: `fast` (big chunks, quickest), `balanced` (default), `quality` (small chunks, best palette, slowest) or `large-scene` (100M+ splats). `--lod-chunk-count`, `--lod-chunk-extent`, `--lod-chunk-min` and `--lod-file-count` override single values; the effective values are printed. Preset numbers are starting points, not measured or copied from another tool. Streamed SOG is not available in the desktop app or the browser.
+
 #### PLY Variant
 
 By default, `.ply` files are written in the `binary` variant. Use the `--variant` flag to choose another one:
@@ -43,6 +89,19 @@ This option is **only valid for `.ply` output files**.
 ```bash
 gs-flux scene.splat scene.ply --variant ascii
 gs-flux scene.ply scene_small.ply --variant compressed
+```
+
+#### Scratch buffer (memory use)
+
+While converting, the splats are kept in a **scratch buffer** instead of RAM, so even huge scenes need very little memory (a 99 MB PLY with 400k splats converts with ~12 MB of RAM). By default this is an automatic temporary file in your system temp folder; it is removed when the conversion ends, even if you press Ctrl-C.
+
+- `--scratch <file|memory>`: `file` (default) or `memory`. Memory is a bit faster for small files but uses RAM proportional to the scene.
+- `--scratch-dir <DIR>`: put the temporary file in this folder (useful to use a fast or large disk).
+- `--scratch-max <SIZE>`: cap the scratch size, e.g. `512M`, `8G`, `1T` (powers of 1024). The conversion stops with an error if the limit is reached. Default: unlimited.
+
+```bash
+gs-flux huge.ply huge.spz --scratch-dir /mnt/big-disk --scratch-max 50G
+gs-flux small.ply small.splat --scratch memory
 ```
 
 #### Getting Help

@@ -1,17 +1,17 @@
 use converter_core::formats::csv::{CsvExporter, CsvImporter};
-use converter_core::formats::ply::{PlyBinaryExporter, PlyCompressedExporter, PlyImporter};
+use converter_core::formats::ply::{PlyCompressedExporter, PlyImporter};
 use converter_core::formats::splat::{SplatExporter, SplatImporter};
 use converter_core::formats::spz::{SpzImporter, SpzV2Exporter};
 use converter_core::record::{ROTATION, SH_REST, SplatBlock, sh_rest_len, splat_floats};
 use converter_core::scratch::{FileScratch, MemScratch, ScratchBuffer};
 use converter_core::store::SplatStore;
-use converter_core::{Exporter, Importer, StreamExporter, StreamImporter};
-use std::fs::File;
-use std::io::BufReader;
+use converter_core::{StreamExporter, StreamImporter};
 
 /// Deterministic pseudo-random in [0,1).
 fn rnd(seed: &mut u64) -> f32 {
-  *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+  *seed = seed
+    .wrapping_mul(6364136223846793005)
+    .wrapping_add(1442695040888963407);
   ((*seed >> 40) as f32) / (1u64 << 24) as f32
 }
 
@@ -27,7 +27,10 @@ fn scene(degree: u32, n: usize) -> SplatStore<MemScratch> {
     (3..6).for_each(|k| s[k] = -5.0 + rnd(&mut seed) * 4.0); // log scale
     let q: Vec<f32> = (0..4).map(|_| rnd(&mut seed) * 2.0 - 1.0).collect();
     let l = q.iter().map(|v| v * v).sum::<f32>().sqrt();
-    let q: Vec<f32> = q.iter().map(|v| v / l * if q[0] < 0.0 { -1.0 } else { 1.0 }).collect();
+    let q: Vec<f32> = q
+      .iter()
+      .map(|v| v / l * if q[0] < 0.0 { -1.0 } else { 1.0 })
+      .collect();
     s[ROTATION..ROTATION + 4].copy_from_slice(&q);
     s[10] = rnd(&mut seed) * 6.0 - 3.0; // opacity logit
     (11..14).for_each(|k| s[k] = rnd(&mut seed) * 2.0 - 0.5); // dc
@@ -41,21 +44,33 @@ fn scene(degree: u32, n: usize) -> SplatStore<MemScratch> {
 
 fn floats<S: ScratchBuffer>(st: &SplatStore<S>) -> Vec<f32> {
   let mut v = Vec::new();
-  st.for_each_chunk(500, |b| Ok(v.extend_from_slice(b.as_floats()))).unwrap();
+  st.for_each_chunk(500, |b| Ok(v.extend_from_slice(b.as_floats())))
+    .unwrap();
   v
 }
 
 fn max_diff(a: &[f32], b: &[f32]) -> f32 {
   assert_eq!(a.len(), b.len());
-  a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+  a.iter()
+    .zip(b)
+    .map(|(x, y)| (x - y).abs())
+    .fold(0.0, f32::max)
 }
 
 /// Compare per splat, matching by nearest position (order may change, e.g. Morton sort).
 /// Returns the worst abs difference over all fields. Rotations compare up to sign (q == -q).
 /// Panics with a per-field breakdown if the worst difference exceeds `tol`.
-fn assert_close_unordered<S: ScratchBuffer, T: ScratchBuffer>(orig: &SplatStore<S>, got: &SplatStore<T>, tol: f32, what: &str) {
+fn assert_close_unordered<S: ScratchBuffer, T: ScratchBuffer>(
+  orig: &SplatStore<S>,
+  got: &SplatStore<T>,
+  tol: f32,
+  what: &str,
+) {
   assert_eq!(orig.len(), got.len());
-  let (mut o, mut g) = (SplatBlock::new(orig.sh_degree()), SplatBlock::new(got.sh_degree()));
+  let (mut o, mut g) = (
+    SplatBlock::new(orig.sh_degree()),
+    SplatBlock::new(got.sh_degree()),
+  );
   orig.read_range(0, orig.len() as usize, &mut o).unwrap();
   got.read_range(0, got.len() as usize, &mut g).unwrap();
   let common = sh_rest_len(orig.sh_degree().min(got.sh_degree()));
@@ -105,7 +120,10 @@ fn csv_columns_matched_by_name_in_any_order() {
   st.get(0, &mut b).unwrap();
   let s = b.get(0);
   assert_eq!(s.position(), [1.0, 2.0, 3.0]);
-  assert_eq!((s.opacity(), s.rotation(), s.scale()), (1.5, [1.0, 0.0, 0.0, 0.5], [-1.0, 0.0, 0.0]));
+  assert_eq!(
+    (s.opacity(), s.rotation(), s.scale()),
+    (1.5, [1.0, 0.0, 0.0, 0.5], [-1.0, 0.0, 0.0])
+  );
   assert!(CsvImporter::import_splats("a,b\n1,2\n".as_bytes(), MemScratch::new()).is_err());
   assert!(CsvImporter::import_splats("x,y\n1,oops\n".as_bytes(), MemScratch::new()).is_err());
 }
@@ -163,7 +181,8 @@ fn compressed_ply_roundtrip_all_degrees() {
     let mut bytes = Vec::new();
     PlyCompressedExporter::export_splats(&src, &mut bytes).unwrap();
     let dst = PlyImporter::import_splats(&bytes[..], MemScratch::new()).unwrap();
-    assert_eq!((dst.sh_degree(), dst.len()), (d, 700), "degree {d}");
+    // compressed PLY stores at most degree 3; higher degrees are truncated
+    assert_eq!((dst.sh_degree(), dst.len()), (d.min(3), 700), "degree {d}");
     assert_close_unordered(&src, &dst, 0.45, &format!("degree {d}"));
   }
 }
@@ -181,12 +200,22 @@ fn compressed_ply_without_sh_and_empty() {
   let mut bytes = Vec::new();
   PlyCompressedExporter::export_splats(&st, &mut bytes).unwrap();
   assert!(!String::from_utf8_lossy(&bytes[..600]).contains("element sh"));
-  assert_eq!(PlyImporter::import_splats(&bytes[..], MemScratch::new()).unwrap().sh_degree(), 0);
+  assert_eq!(
+    PlyImporter::import_splats(&bytes[..], MemScratch::new())
+      .unwrap()
+      .sh_degree(),
+    0
+  );
 
   let empty = SplatStore::new(MemScratch::new(), 0);
   let mut bytes = Vec::new();
   PlyCompressedExporter::export_splats(&empty, &mut bytes).unwrap();
-  assert_eq!(PlyImporter::import_splats(&bytes[..], MemScratch::new()).unwrap().len(), 0);
+  assert_eq!(
+    PlyImporter::import_splats(&bytes[..], MemScratch::new())
+      .unwrap()
+      .len(),
+    0
+  );
 }
 
 #[test]
@@ -215,75 +244,68 @@ fn cross_format_chain_keeps_degree_and_count() {
   assert_close_unordered(&src, &c, 0.6, "cross-format chain");
 }
 
-// ---- golden tests against the old (Scene based) implementations on the real test files ----
+#[test]
+fn hostile_headers_are_rejected_cheaply() {
+  use std::io::Write;
+  // SPZ claiming SH degree 255 and a million splats: must fail on the header, not allocate.
+  let mut h = vec![0u8; 16];
+  h[0..4].copy_from_slice(&0x5053474eu32.to_le_bytes());
+  h[4..8].copy_from_slice(&2u32.to_le_bytes());
+  h[8..12].copy_from_slice(&1_000_000u32.to_le_bytes());
+  h[12] = 255;
+  let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+  e.write_all(&h).unwrap();
+  e.write_all(&[0u8; 9000]).unwrap();
+  let err = SpzImporter::import_splats(&e.finish().unwrap()[..], MemScratch::new())
+    .err()
+    .unwrap()
+    .to_string();
+  assert!(err.contains("SH degree 255"), "{err}");
 
-fn open(name: &str) -> BufReader<File> {
-  BufReader::new(File::open(format!("./test_data/{name}")).unwrap())
-}
-
-/// Old rest layout is channel-major (and degree 3 padded); new is coefficient-major.
-fn assert_same_as_scene<S: ScratchBuffer>(st: &SplatStore<S>, sc: &converter_core::Scene) {
-  assert_eq!(st.len() as usize, sc.splats.len());
-  let per = sh_rest_len(st.sh_degree()) / 3;
-  let mut i = 0;
-  st.for_each_chunk(4096, |b| {
-    for s in b.iter() {
-      let o = &sc.splats[i];
-      assert_eq!(s.position(), o.position, "position {i}");
-      assert_eq!(s.scale(), o.scale, "scale {i}");
-      assert_eq!(s.rotation(), o.rotation, "rotation {i}");
-      assert_eq!(s.opacity(), o.opacity, "opacity {i}");
-      assert_eq!(s.sh_dc(), o.spherical_harmonics_dc, "dc {i}");
-      let opc = o.spherical_harmonics_rest.len() / 3;
-      for c in 0..3 {
-        for k in 0..opc {
-          let new = if k < per { s.sh_rest()[k * 3 + c] } else { 0.0 };
-          assert_eq!(new, o.spherical_harmonics_rest[c * opc + k], "sh {i} c{c} k{k}");
-        }
-      }
-      i += 1;
-    }
-    Ok(())
-  })
-  .unwrap();
+  // Compressed PLY whose sh element declares a huge degree: rejected from the header.
+  let mut ply = String::from("ply\nformat binary_little_endian 1.0\nelement chunk 1\n");
+  for p in [
+    "min_x",
+    "min_y",
+    "min_z",
+    "max_x",
+    "max_y",
+    "max_z",
+    "min_scale_x",
+    "min_scale_y",
+    "min_scale_z",
+    "max_scale_x",
+    "max_scale_y",
+    "max_scale_z",
+    "min_r",
+    "min_g",
+    "min_b",
+    "max_r",
+    "max_g",
+    "max_b",
+  ] {
+    ply += &format!("property float {p}\n");
+  }
+  ply += "element vertex 1\nproperty uint packed_position\nproperty uint packed_rotation\nproperty uint packed_scale\nproperty uint packed_color\nelement sh 1\n";
+  for i in 0..sh_rest_len(10) {
+    ply += &format!("property uchar f_rest_{i}\n");
+  }
+  ply += "end_header\n";
+  let err = PlyImporter::import_splats(ply.as_bytes(), MemScratch::new())
+    .err()
+    .unwrap()
+    .to_string();
+  assert!(err.contains("SH degree 10"), "{err}");
 }
 
 #[test]
-fn golden_splat_import() {
-  let old = SplatImporter::import(&mut open("baby_yoda.splat")).unwrap();
-  let new = SplatImporter::import_splats(open("baby_yoda.splat"), MemScratch::new()).unwrap();
-  assert_same_as_scene(&new, &old);
-}
-
-#[test]
-fn golden_spz_import() {
-  let old = SpzImporter::import(&mut open("hornedlizard.spz")).unwrap();
-  let new = SpzImporter::import_splats(open("hornedlizard.spz"), MemScratch::new()).unwrap();
-  assert_same_as_scene(&new, &old);
-}
-
-#[test]
-fn golden_csv_import() {
-  let old = CsvImporter::import(&mut open("baby_yoda.csv")).unwrap();
-  let new = CsvImporter::import_splats(open("baby_yoda.csv"), MemScratch::new()).unwrap();
-  assert_same_as_scene(&new, &old);
-}
-
-#[test]
-fn golden_exporters_are_byte_identical() {
-  // baby_yoda.splat has no SH: old (degree-3 padded with zeros) and new compressed output match.
-  let old = SplatImporter::import(&mut open("baby_yoda.splat")).unwrap();
-  let new = SplatImporter::import_splats(open("baby_yoda.splat"), MemScratch::new()).unwrap();
-  let (mut a, mut b) = (Vec::new(), Vec::new());
-  converter_core::formats::ply::PlyCompressedExporter::export(&old, &mut a).unwrap();
-  PlyCompressedExporter::export_splats(&new, &mut b).unwrap();
-  assert!(a == b, "compressed PLY output differs ({} vs {} bytes)", a.len(), b.len());
-
-  // hornedlizard.spz is degree 3: binary PLY must match the old exporter exactly.
-  let old = SpzImporter::import(&mut open("hornedlizard.spz")).unwrap();
-  let new = SpzImporter::import_splats(open("hornedlizard.spz"), MemScratch::new()).unwrap();
-  let (mut a, mut b) = (Vec::new(), Vec::new());
-  PlyBinaryExporter::export(&old, &mut a).unwrap();
-  PlyBinaryExporter::export_splats(&new, &mut b).unwrap();
-  assert!(a == b, "binary PLY output differs ({} vs {} bytes)", a.len(), b.len());
+fn high_degree_ply_uses_small_batches() {
+  // Degree 20 (1320 rest floats, ~5.3 KB per splat): works end to end through binary PLY and CSV.
+  let src = scene(20, 300);
+  let mut bytes = Vec::new();
+  converter_core::formats::ply::PlyBinaryExporter::export_splats(&src, &mut bytes).unwrap();
+  let dst = PlyImporter::import_splats(&bytes[..], MemScratch::new()).unwrap();
+  assert_eq!(dst.sh_degree(), 20);
+  assert_eq!(floats(&dst), floats(&src));
+  assert!(converter_core::record::batch_len(20) < 4096);
 }

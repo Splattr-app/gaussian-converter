@@ -14,7 +14,7 @@
 
 This repository contains a suite of tools for converting 3D Gaussian Splatting files between various formats. The core logic is written in **Rust** for maximum performance and safety, and is deployed across multiple targets, including a native CLI and a WebAssembly-powered web app.
 
-> **2.0:** `converter_core` now streams splats through a user-chosen **scratch buffer** (memory, a file on disk, or your own storage) instead of loading whole scenes into RAM. Converting a 99 MB PLY went from ~3.7 GB of RAM to ~12 MB with a file scratch buffer. See the **[converter_core README](./converter_core/README.md)**. The CLI, desktop app and WASM build are being moved to the new API.
+> **1.0:** `converter_core` now streams splats through a user-chosen **scratch buffer** (memory, a file on disk, or your own storage) instead of loading whole scenes into RAM. Converting a 99 MB PLY went from ~3.7 GB of RAM to ~12 MB with a file scratch buffer. See the **[converter_core README](./converter_core/README.md)**. The CLI (`--scratch`, `--scratch-dir`, `--scratch-max`), the desktop app and the WASM build all use the new API.
 
 ## 📦 Repository Structure
 
