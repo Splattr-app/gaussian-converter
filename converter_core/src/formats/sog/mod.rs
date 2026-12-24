@@ -50,7 +50,7 @@ pub enum Effort {
 /// are summed over all worker threads (CPU time), except where a stage name says "wall".
 pub mod timing {
   use std::sync::Mutex;
-  use std::time::{Duration, Instant};
+  use std::time::Duration;
 
   static STAGES: Mutex<Vec<(&'static str, Duration)>> = Mutex::new(Vec::new());
 
@@ -62,12 +62,21 @@ pub mod timing {
     }
   }
 
-  /// Run `f` and add its duration to `stage`.
+  /// Run `f` and add its duration to `stage`. The browser build has no clock (`Instant::now`
+  /// panics there), so it only runs `f`.
   pub fn time<T>(stage: &'static str, f: impl FnOnce() -> T) -> T {
-    let t = Instant::now();
-    let r = f();
-    add(stage, t.elapsed());
-    r
+    #[cfg(target_arch = "wasm32")]
+    {
+      let _ = stage;
+      f()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+      let t = std::time::Instant::now();
+      let r = f();
+      add(stage, t.elapsed());
+      r
+    }
   }
 
   /// All stages so far, in first-use order; clears them.

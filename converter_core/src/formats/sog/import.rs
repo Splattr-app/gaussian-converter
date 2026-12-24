@@ -34,8 +34,9 @@ fn decode_bytes(bytes: &[u8], file: &str, count: u64) -> Result<Image, Conversio
   codec::decode(bytes, budget).map_err(|e| serr(format!("{file}: {e}")))
 }
 
-/// Read `files` and decode them on one thread each. Errors are kept for [`load`] to report in
-/// the order the images are used.
+/// Read `files` and decode them, on one thread each unless only one thread may be used (always the
+/// case in the browser, where starting a thread panics). Errors are kept for [`load`] to report
+/// in the order the images are used.
 fn preload(src: &mut dyn FileSource, base: &str, files: &[&str], count: u64) -> Ready {
   let mut read = Vec::new();
   let mut ready = Ready::new();
@@ -46,6 +47,12 @@ fn preload(src: &mut dyn FileSource, base: &str, files: &[&str], count: u64) -> 
         ready.insert(file.to_string(), Err(e));
       }
     }
+  }
+  if crate::parallel::threads() <= 1 {
+    for (file, bytes) in read {
+      ready.insert(file.to_string(), decode_bytes(&bytes, file, count));
+    }
+    return ready;
   }
   std::thread::scope(|sc| {
     let jobs: Vec<_> = read
